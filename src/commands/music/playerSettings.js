@@ -20,39 +20,29 @@ module.exports = {
            return;
           }   
        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-       const hasVotedInLast12Hrs = client.topgg ? await hasVotedfunction(interaction.user.id) : new Date() 
-       const hasAdmin = interaction.member.permissions.has(PermissionsBitField.Flags.Administrator); 
-       let hasVoted;
        const userId = interaction.user.id;
-       let user;
-       user = await User.findOne({ userId });
-       const lastVote = hasVotedInLast12Hrs ? new Date() : null;
- 
+       const hasAdmin = interaction.member.permissions.has(PermissionsBitField.Flags.Administrator);
+       const voteUnavailable = "Couldn't verify your vote with Top.gg. Please try again later.";
+       const voted = await checkVote();
+       let user = await User.findOne({ userId });
+       const cachedVote = user?.lastVote && Math.abs(new Date().setHours(0, 0, 0, 0) -
+         new Date(user.lastVote).setHours(0, 0, 0, 0)) < 3 * 86400000;
+       if (voted === null && !cachedVote) return interaction.editReply(voteUnavailable);
+
+       let hasVoted = voted || cachedVote;
        if (!user) {
          user = new User({
-           userId: interaction.user.id,
-           lastVote: lastVote,
+           userId,
+           lastVote: voted ? new Date() : null,
            defaultSearchEngine: "tidal",
-           TidalNativePlay: true, 
+           TidalNativePlay: true,
          });
          await user.save();
-         hasVoted = lastVote ? true : false;
-       } else {
-        if (!hasVotedInLast12Hrs) {
-        if (!user.lastVote) { 
-          hasVoted = false; 
-        } else {
-         const lastVote = user.lastVote.toDateString();
-         const currentDate = new Date().toDateString();
-         const timeDiff = Math.abs(new Date(currentDate) - new Date(lastVote));
-         const daysDiff = Math.ceil(timeDiff / (1000 * 3600 * 24));
-         hasVoted = daysDiff >= 3 ? false : true;
-        }} else {
-         hasVoted = true;
+       } else if (voted) {
          user.lastVote = new Date();
          await user.save();
-        }
-    }
+       }
+
     const capitalizeSearchEngine = (searchEngine) => {
       return { "youtube": "YouTube", "soundcloud": "SoundCloud", "deezer": "Deezer", "qobuz": "Qobuz", "tidal": "Tidal" }[searchEngine] || searchEngine.charAt(0).toUpperCase() + searchEngine.slice(1);
     };
@@ -132,7 +122,7 @@ module.exports = {
       } else {
         embed.setTitle("Player Settings").setDescription("You need to vote to access player settings.");
         row.addComponents(
-          new ButtonBuilder().setLabel("Vote").setStyle(ButtonStyle.Link).setURL("https://top.gg/bot/1105149646612987934/"),
+          new ButtonBuilder().setLabel("Vote").setStyle(ButtonStyle.Link).setURL(`https://top.gg/bot/${client.user.id}/vote`),
           new ButtonBuilder().setCustomId("reloadButton").setEmoji("<:restart:1278452014807912539>").setStyle(ButtonStyle.Secondary)
         );
       }
@@ -152,10 +142,11 @@ module.exports = {
   
       collector.on("collect", async (i) => {
         if (i.user.id !== interaction.user.id) return i.reply({content: "This is not your settings", flags: MessageFlags.Ephemeral});
-        i.deferUpdate();
+        await i.deferUpdate();
 
         if (i.customId === "reloadButton") {
-          const voted = client.topgg ? await hasVotedfunction(interaction.user.id) : true;
+          const voted = await checkVote();
+          if (voted === null) return i.followUp({ content: voteUnavailable, flags: MessageFlags.Ephemeral });
           if (voted) {
             hasVoted = true;
             user.lastVote = new Date();
@@ -237,44 +228,22 @@ module.exports = {
    interaction.editReply("Seems something went wrong, please try again later").catch(null)
   }
 
-  async function hasVotedfunction(id) {
-    if (!id) throw new Error("Missing ID");
-  
-    const httpsAgent = new (require('https').Agent)({
-      family: 4,
-      rejectUnauthorized: false
-    });
-  
-    const maxRetries = 5;
-    let attempt = 0;
-  
-    while (attempt < maxRetries) {
-      try {
-        const response = await axios({
-          method: 'GET',
-          url: `https://top.gg/api/bots/${client.id}/check`,
-          params: { userId: id },
-          headers: {
-            'Authorization': process.env.TOP_GG
-          },
-          httpsAgent
-        });
-  
-        return !!response.data.voted;
-      } catch (error) {
-        // If it's a 404 error with "User not found" message, treat as not voted
-        if (error.response && error.response.status === 404 &&
-            error.response.data && error.response.data.message === 'User not found.') {
-          return false;
-        }
-        
-        attempt++;
-        console.error(`Error checking vote status (Attempt ${attempt} of ${maxRetries}):`, error);
-  
-        if (attempt >= maxRetries) {
-          throw new Error("Failed to check vote status after multiple attempts");
-        }
-      }
+  async function checkVote() {
+    if (!client.topgg) return true;
+
+    try {
+      const { data } = await axios.get(`https://top.gg/api/bots/${client.user.id}/check`, {
+        params: { userId: interaction.user.id },
+        headers: { Authorization: process.env.TOP_GG },
+        family: 4,
+        timeout: 5000
+      });
+      return Boolean(data.voted);
+    } catch (error) {
+      const status = error.response?.status;
+      if (status === 404 && error.response.data?.message === 'User not found.') return false;
+      console.error("Top.gg vote check failed:", status ?? error.code ?? "unknown error");
+      return null;
     }
   }
   },

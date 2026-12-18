@@ -122,6 +122,12 @@ if (process.env.LAVALINK !== 'true') {
   throw new Error('You need to enable Lavalink for the bot to work. Please set LAVALINK=true in your environment variables.');
 }
 
+// Register ticket commands with autocomplete support on client.commands
+client.commands = client.commands || new Collection();
+client.commands.set('ticket', require('./commands/admin/ticket.js'));
+client.commands.set('ticketconfig', require('./commands/admin/ticketconfig.js'));
+client.commands.set('ticketpanel', require('./commands/admin/ticketpanel.js'));
+
 client.totalTracksPlayed = 0;
 client.playerType = 'lavalink';
 client.userInteractions = new Map();
@@ -195,6 +201,7 @@ new CommandHandler({
     }
     startAnalyticsProcessor(AnalyticsModel, GuildAnalyticsModel);
     require('./events/giveawayEvents/checkGiveaway.js')(client);
+    require('./events/ticketEvents/checkAutoClose.js')(client);
     client.login(process.env.TOKEN); 
   } catch (error) {
     console.log(`Error: ${error}`);

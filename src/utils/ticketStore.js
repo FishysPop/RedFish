@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const TicketConfig = require('../models/TicketConfig');
 const TicketRecord = require('../models/TicketRecord');
 const LegacyTicket = require('../models/Ticket');
+const EMOJIS = require('./ticketEmojis');
 
 const BRAND_COLOR = 0xe66229;
 
@@ -9,57 +10,39 @@ const DEFAULT_CONTROLS = {
   claim: {
     enabled: true,
     label: 'Claim',
-    emoji: '✋',
+    emoji: EMOJIS.claim,
     style: 'success',
     unclaimLabel: 'Unclaim',
-    unclaimEmoji: '↩️',
+    unclaimEmoji: EMOJIS.unclaim,
   },
   addUser: {
     enabled: true,
     label: 'Add User',
-    emoji: '➕',
+    emoji: EMOJIS.addUser,
     style: 'secondary',
   },
   addStaff: {
     enabled: false,
     label: 'Add Staff',
-    emoji: '🛡️',
+    emoji: EMOJIS.addStaff,
     style: 'secondary',
   },
   removeUser: {
     enabled: false,
     label: 'Remove User',
-    emoji: '➖',
-    style: 'secondary',
-  },
-  priority: {
-    enabled: true,
-    label: 'Priority',
-    emoji: '🏷️',
-    style: 'secondary',
-  },
-  rename: {
-    enabled: false,
-    label: 'Rename',
-    emoji: '✏️',
-    style: 'secondary',
-  },
-  note: {
-    enabled: true,
-    label: 'Note',
-    emoji: '📝',
+    emoji: EMOJIS.removeUser,
     style: 'secondary',
   },
   summary: {
     enabled: true,
     label: 'Summary',
-    emoji: '📄',
+    emoji: EMOJIS.summary,
     style: 'secondary',
   },
   close: {
     enabled: true,
     label: 'Close',
-    emoji: '🔒',
+    emoji: EMOJIS.close,
     style: 'danger',
   },
 };
@@ -69,7 +52,7 @@ const CONTROL_KEYS = Object.keys(DEFAULT_CONTROLS);
 const DEFAULT_PANEL_EMBED = {
   title: null,
   description: [
-    '# 🎫 Support Tickets',
+    `# ${EMOJIS.ticket} Support Tickets`,
     '### Select an option below to open a private ticket with our team.',
     '-# Please include as much detail as possible so staff can help you quickly.',
   ].join('\n'),
@@ -88,14 +71,13 @@ const DEFAULT_CATEGORIES = [
   {
     name: 'General Support',
     description: 'Questions, guidance, and general assistance',
-    emoji: '💬',
+    emoji: EMOJIS.generalSupport,
     buttonStyle: 'primary',
     namingFormat: 'support-{number}',
     welcomeTitle: 'General Support Ticket',
     welcomeMessage:
       'Thanks for reaching out! Please describe your question or issue below and a staff member will be with you shortly.',
     color: BRAND_COLOR,
-    defaultPriority: 'normal',
     pingStaff: true,
     questions: [
       {
@@ -109,14 +91,13 @@ const DEFAULT_CATEGORIES = [
   {
     name: 'Server Support',
     description: 'Help with roles, channels, or server issues',
-    emoji: '🛠️',
+    emoji: EMOJIS.serverSupport,
     buttonStyle: 'secondary',
     namingFormat: 'server-{number}',
     welcomeTitle: 'Server Support Ticket',
     welcomeMessage:
       'Please share any relevant details (channels, roles, or screenshots) so our team can assist you quickly.',
     color: 0x5865f2,
-    defaultPriority: 'normal',
     pingStaff: true,
     questions: [
       {
@@ -130,14 +111,13 @@ const DEFAULT_CATEGORIES = [
   {
     name: 'Report an Issue',
     description: 'Report a user, rule violation, or bug',
-    emoji: '🚨',
+    emoji: EMOJIS.reportIssue,
     buttonStyle: 'danger',
     namingFormat: 'report-{number}',
     welcomeTitle: 'Report Ticket',
     welcomeMessage:
       'Thank you for helping keep the community safe. Please provide any extra context or evidence below.',
     color: 0xf23f43,
-    defaultPriority: 'high',
     pingStaff: true,
     questions: [
       {
@@ -208,7 +188,6 @@ function normalizeConfigObject(raw) {
     allowOpenerClose: c.allowOpenerClose !== false,
     claimProtection: c.claimProtection !== false,
     dmSummary: c.dmSummary !== false,
-    feedbackEnabled: c.feedbackEnabled !== false,
     inlineUserSelect: Boolean(c.inlineUserSelect),
     controls: normalizeControls(c.controls),
   };
@@ -252,7 +231,7 @@ async function getGuildDoc(guildId, { createIfMissing = true } = {}) {
           id: defaultCatId,
           name: 'General Support',
           description: 'Migrated from legacy RedFish ticket setup',
-          emoji: '🎫',
+          emoji: EMOJIS.ticket,
           buttonLabel: 'Open Ticket',
           buttonStyle: 'primary',
           categoryChannelId: legacy.category ? String(legacy.category) : null,
@@ -263,7 +242,6 @@ async function getGuildDoc(guildId, { createIfMissing = true } = {}) {
             'Thank you for opening a ticket! Please describe how our team can assist you.',
           color: BRAND_COLOR,
           questions: [],
-          defaultPriority: 'normal',
           pingStaff: true,
           enabled: true,
         },
@@ -412,9 +390,6 @@ async function createCategory(guildId, input) {
       input.autoCloseHours === null || input.autoCloseHours === undefined
         ? null
         : Math.max(0, Math.min(720, Number(input.autoCloseHours))),
-    defaultPriority: ['low', 'normal', 'high', 'urgent'].includes(input.defaultPriority)
-      ? input.defaultPriority
-      : 'normal',
     pingStaff: input.pingStaff !== false,
     enabled: input.enabled !== false,
   };
@@ -422,7 +397,7 @@ async function createCategory(guildId, input) {
   const categories = [...doc.categories, category];
   const panels = doc.panels.map((p) => ({ ...p }));
 
-  // Only auto-link if the guild has a single default panel (fixes KLORD's multi-panel auto-link bug)
+  // Only auto-link if the guild has a single default panel
   if (panels.length === 1 && input.autoLink !== false) {
     const existingIds = Array.isArray(panels[0].categoryIds) ? panels[0].categoryIds : [];
     if (!existingIds.includes(category.id)) {
@@ -443,7 +418,6 @@ function sanitizeQuestions(raw) {
     .filter((q) => q && String(q.label || '').trim())
     .slice(0, 5)
     .map((q) => ({
-      // Enforce Discord's 45-character modal TextInput label limit cleanly
       label: String(q.label).trim().slice(0, 45),
       placeholder: q.placeholder ? String(q.placeholder).trim().slice(0, 100) : null,
       required: q.required !== false,
@@ -723,18 +697,15 @@ async function createTicketRecord(data) {
     subject: data.subject || null,
     answers: Array.isArray(data.answers) ? data.answers : [],
     status: 'open',
-    priority: data.priority || 'normal',
     claimedBy: null,
     participants: [...new Set([data.openerId, ...(data.participants || [])].filter(Boolean))],
     staffIds: Array.isArray(data.staffIds) ? [...new Set(data.staffIds)] : [],
     welcomeMessageId: data.welcomeMessageId || null,
     createdAt: now,
     lastActivity: now,
-    firstResponseAt: null,
     closedAt: null,
     closedBy: null,
     closeReason: null,
-    notes: [],
     events: [
       {
         type: 'opened',
@@ -744,7 +715,6 @@ async function createTicketRecord(data) {
         at: now,
       },
     ],
-    feedback: null,
   };
   const created = await models.TicketRecord.create(payload);
   trackOpenChannel(payload.channelId);
@@ -811,59 +781,6 @@ async function updateTicketRecord(guildId, ticketId, patch, event = null) {
   return plain;
 }
 
-async function appendTicketNote(guildId, ticketId, note) {
-  const entry = {
-    authorId: note.authorId,
-    authorName: note.authorName,
-    text: String(note.text || '').trim().slice(0, 1000),
-    at: Date.now(),
-  };
-  const updated = await models.TicketRecord.findOneAndUpdate(
-    { guildId, ticketId },
-    {
-      $push: {
-        notes: entry,
-        events: {
-          type: 'note',
-          actorId: entry.authorId,
-          actorName: entry.authorName,
-          detail: 'Added an internal staff note',
-          at: entry.at,
-        },
-      },
-      $set: { lastActivity: entry.at },
-    },
-    { new: true }
-  );
-  return toPlainTicket(updated);
-}
-
-async function setTicketFeedback(guildId, ticketId, feedback) {
-  const entry = {
-    rating: Math.max(1, Math.min(5, Number(feedback.rating))),
-    comment: feedback.comment ? String(feedback.comment).trim().slice(0, 500) : null,
-    by: feedback.by,
-    at: Date.now(),
-  };
-  const updated = await models.TicketRecord.findOneAndUpdate(
-    { guildId, ticketId },
-    {
-      $set: { feedback: entry },
-      $push: {
-        events: {
-          type: 'feedback',
-          actorId: entry.by,
-          actorName: feedback.byName || 'Ticket Opener',
-          detail: `Submitted ${entry.rating}/5 star rating${entry.comment ? `: "${entry.comment.slice(0, 120)}"` : ''}`,
-          at: entry.at,
-        },
-      },
-    },
-    { new: true }
-  );
-  return toPlainTicket(updated);
-}
-
 async function searchArchivedTickets(guildId, { userId = null, query = null, limit = 10 } = {}) {
   const filter = { guildId, status: { $in: ['closed', 'locked'] } };
   if (userId) filter.openerId = userId;
@@ -886,65 +803,6 @@ async function searchArchivedTickets(guildId, { userId = null, query = null, lim
     });
   }
   return results.slice(0, limit);
-}
-
-async function getStats(guildId) {
-  const docs = await models.TicketRecord.find({ guildId });
-  const tickets = docs.map(toPlainTicket);
-  const total = tickets.length;
-  let open = 0;
-  let locked = 0;
-  let closed = 0;
-  let claimed = 0;
-  const byCategory = {};
-  const byPriority = { low: 0, normal: 0, high: 0, urgent: 0 };
-  let firstResponseSum = 0;
-  let firstResponseCount = 0;
-  let resolutionSum = 0;
-  let resolutionCount = 0;
-  let ratingSum = 0;
-  let ratingCount = 0;
-
-  for (const t of tickets) {
-    if (t.status === 'open') open += 1;
-    else if (t.status === 'locked') locked += 1;
-    else closed += 1;
-
-    if (t.claimedBy) claimed += 1;
-
-    const cat = t.categoryName || 'Uncategorized';
-    byCategory[cat] = (byCategory[cat] || 0) + 1;
-
-    const prio = byPriority[t.priority] !== undefined ? t.priority : 'normal';
-    byPriority[prio] += 1;
-
-    if (t.firstResponseAt && t.createdAt && t.firstResponseAt >= t.createdAt) {
-      firstResponseSum += t.firstResponseAt - t.createdAt;
-      firstResponseCount += 1;
-    }
-    if (t.closedAt && t.createdAt && t.closedAt >= t.createdAt) {
-      resolutionSum += t.closedAt - t.createdAt;
-      resolutionCount += 1;
-    }
-    if (t.feedback && Number.isFinite(t.feedback.rating)) {
-      ratingSum += t.feedback.rating;
-      ratingCount += 1;
-    }
-  }
-
-  return {
-    total,
-    open,
-    locked,
-    closed,
-    claimed,
-    avgFirstResponseMs: firstResponseCount ? Math.round(firstResponseSum / firstResponseCount) : null,
-    avgResolutionMs: resolutionCount ? Math.round(resolutionSum / resolutionCount) : null,
-    avgRating: ratingCount ? Number((ratingSum / ratingCount).toFixed(2)) : null,
-    ratingCount,
-    byCategory,
-    byPriority,
-  };
 }
 
 module.exports = {
@@ -993,9 +851,6 @@ module.exports = {
   countOpenTickets,
   listOpenTicketsForGuilds,
   updateTicketRecord,
-  appendTicketNote,
-  setTicketFeedback,
   searchArchivedTickets,
-  getStats,
   __setModels,
 };

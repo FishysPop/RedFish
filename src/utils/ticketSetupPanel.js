@@ -21,9 +21,6 @@ const CONTROL_LABELS = {
   addUser: 'Add User',
   addStaff: 'Add Ad-Hoc Staff',
   removeUser: 'Remove User',
-  priority: 'Priority Picker',
-  rename: 'Rename Ticket',
-  note: 'Internal Staff Note',
   summary: 'HTML Summary Export',
   close: 'Close Ticket',
 };
@@ -104,9 +101,9 @@ async function buildSetupDashboard(guild) {
         `> **Ticket Categories:** Open: ${openCatText} • Closed: ${closedCatText}`,
         `> **Logging & Summaries:** Summaries: ${summaryText} • Audit Logs: ${logText}`,
         `> **Limits & Lifecycle:** Max Open: \`${maxOpenText}\` • Auto-Close: \`${autoCloseText}\` • On Close: \`${closeActionText}\``,
-        `> **Member Options:** DM Summary: \`${config.dmSummary ? 'ON' : 'OFF'}\` • Feedback: \`${
-          config.feedbackEnabled ? 'ON' : 'OFF'
-        }\` • Opener Close: \`${config.allowOpenerClose ? 'ON' : 'OFF'}\``,
+        `> **Member Options:** DM Summary: \`${config.dmSummary ? 'ON' : 'OFF'}\` • Opener Close: \`${
+          config.allowOpenerClose ? 'ON' : 'OFF'
+        }\``,
         `> **Categories:** \`${categories.length} configured\` (${catSummary})`,
         `> **Panels:** ${panelSummary}`,
         '',
@@ -154,7 +151,7 @@ async function buildStaffView(guild) {
       [
         '**MANAGE GLOBAL TICKET STAFF ROLES**',
         `> **Staff Roles:** ${staffText}`,
-        '> **Permissions:** Global staff can view, claim, manage, note, and close all tickets.',
+        '> **Permissions:** Global staff can view, claim, manage, and close all tickets.',
         `> **Configured:** \`${config.staffRoleIds.length} role(s)\``,
         '',
         'Pick roles below to replace the global staff list (per-category roles can also be set under **Categories**).',
@@ -188,7 +185,7 @@ async function buildChannelsView(guild) {
         `> **Default Open Category:** ${openCat}`,
         `> **Closed / Archive Category:** ${closedCat} *(used when On Close = LOCK)*`,
         `> **Summary Archive Channel:** ${summaryChan} *(receives HTML Ticket Summaries)*`,
-        `> **Audit Log Channel:** ${logChan} *(receives open/claim/close/feedback logs)*`,
+        `> **Audit Log Channel:** ${logChan} *(receives open/claim/close logs)*`,
         '',
         'Select channels below. Use **Clear** buttons to remove any configured channel.',
       ].join('\n')
@@ -313,9 +310,7 @@ async function buildCategoryEditor(guild, categoryId) {
         `> **Welcome Title:** ${truncated(cat.welcomeTitle, 45)}`,
         `> **Welcome Message:** ${truncated(cat.welcomeMessage, 60)}`,
         `> **Open Category:** ${openChan} • **Support Roles:** ${rolesText}`,
-        `> **Overrides:** Max Open: \`${maxOpenText}\` • Auto-Close: \`${autoCloseText}\` • Priority: \`${String(
-          cat.defaultPriority || 'normal'
-        ).toUpperCase()}\``,
+        `> **Overrides:** Max Open: \`${maxOpenText}\` • Auto-Close: \`${autoCloseText}\``,
         `> **Intake Questions:** \`${(cat.questions || []).length} / 5 configured\``,
       ].join('\n')
     );
@@ -333,7 +328,7 @@ async function buildCategoryEditor(guild, categoryId) {
 
   const row2 = new ActionRowBuilder().addComponents(
     btn(`rtsetup:cat:toggle_ping:${cat.id}`, `Ping Staff: ${cat.pingStaff !== false ? 'ON' : 'OFF'}`, ButtonStyle.Secondary),
-    btn(`rtsetup:cat:edit_overrides:${cat.id}`, 'Limits & Priority', ButtonStyle.Secondary),
+    btn(`rtsetup:cat:edit_overrides:${cat.id}`, 'Limits & Timer', ButtonStyle.Secondary),
     btn(`rtsetup:cat:clear_roles:${cat.id}`, 'Clear Roles', ButtonStyle.Secondary, !(cat.supportRoleIds || []).length),
     btn(`rtsetup:cat:delete_prompt:${cat.id}`, 'Delete', ButtonStyle.Danger),
     btn('rtsetup:nav:categories', 'Back', ButtonStyle.Secondary)
@@ -438,7 +433,6 @@ async function buildPanelBuilder(guild, selectedPanelId = null) {
 
   const components = [];
 
-  // Multi-panel switcher dropdown (fixes KLORD single-panel GUI limitation!)
   if (panels.length > 1) {
     const switcher = new StringSelectMenuBuilder()
       .setCustomId('rtsetup:select:panel_switch')
@@ -467,7 +461,7 @@ async function buildPanelBuilder(guild, selectedPanelId = null) {
 
   components.push(
     new ActionRowBuilder().addComponents(
-      btn(`rtsetup:panel:rename:${panel.id}`, 'Rename / Placeholder', ButtonStyle.Secondary),
+      btn(`rtsetup:panel:rename:${panel.id}`, 'Name & Placeholder', ButtonStyle.Secondary),
       btn(`rtsetup:panel:header:${panel.id}`, 'Header Text', ButtonStyle.Secondary),
       btn(`rtsetup:panel:preview:${panel.id}`, 'Preview Panel', ButtonStyle.Secondary),
       btn('rtsetup:panel:create', 'New Panel', ButtonStyle.Success, panels.length >= 25)
@@ -693,7 +687,7 @@ async function buildDeployQuickView(guild) {
   };
 }
 
-// --- 6. In-Ticket Controls Editor (NEW in GUI — improves on KLORD!) ---
+// --- 6. In-Ticket Controls Editor ---
 
 async function buildControlsView(guild) {
   const config = await store.getGuildConfig(guild.id);
@@ -713,7 +707,7 @@ async function buildControlsView(guild) {
       [
         '**CUSTOMIZE BUTTONS SHOWN INSIDE OPEN TICKETS**',
         ...lines,
-        `> ${config.inlineUserSelect ? '`ON `' : '`OFF`'} — **Inline Quick-Add User Dropdown** *(Nexis-style 2-click member add)*`,
+        `> ${config.inlineUserSelect ? '`ON `' : '`OFF`'} — **Inline Quick-Add User Dropdown** *(2-click member add)*`,
         '',
         'Use the dropdowns below to toggle buttons ON/OFF or customize a button’s label, emoji, and color.',
       ].join('\n')
@@ -778,14 +772,13 @@ async function buildLimitsView(guild) {
     .setTitle('LIMITS, PERMISSIONS & AUTOMATION')
     .setDescription(
       [
-        '**CAPACITY, SECURITY, CLOSING & FEEDBACK SETTINGS**',
+        '**CAPACITY, SECURITY & CLOSING SETTINGS**',
         `> **Max Open Tickets:** \`${maxOpenText}\``,
         `> **Inactivity Auto-Close:** \`${autoCloseText}\``,
         `> **On Close Action:** \`${config.closeAction === 'delete' ? 'DELETE CHANNEL' : 'LOCK & ARCHIVE'}\``,
         `> **Allow Opener to Close:** \`${config.allowOpenerClose ? 'ENABLED' : 'STAFF ONLY'}\``,
         `> **Claim Takeover Protection:** \`${config.claimProtection ? 'ENABLED' : 'OFF'}\``,
         `> **DM Summary on Close:** \`${config.dmSummary ? 'ENABLED' : 'DISABLED'}\``,
-        `> **CSAT Feedback Rating (1–5★):** \`${config.feedbackEnabled ? 'ENABLED' : 'DISABLED'}\``,
       ].join('\n')
     );
 
@@ -813,11 +806,6 @@ async function buildLimitsView(guild) {
       'rtsetup:limits:dm_summary',
       `DM Summary: ${config.dmSummary ? 'ON' : 'OFF'}`,
       config.dmSummary ? ButtonStyle.Primary : ButtonStyle.Secondary
-    ),
-    btn(
-      'rtsetup:limits:feedback',
-      `Feedback: ${config.feedbackEnabled ? 'ON' : 'OFF'}`,
-      config.feedbackEnabled ? ButtonStyle.Primary : ButtonStyle.Secondary
     ),
     btn('rtsetup:nav:home', 'Back to Dashboard', ButtonStyle.Secondary)
   );

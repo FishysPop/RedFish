@@ -30,9 +30,6 @@ module.exports = {
               { name: 'Add User', value: 'addUser' },
               { name: 'Add Ad-Hoc Staff', value: 'addStaff' },
               { name: 'Remove User', value: 'removeUser' },
-              { name: 'Priority', value: 'priority' },
-              { name: 'Rename', value: 'rename' },
-              { name: 'Internal Note', value: 'note' },
               { name: 'HTML Summary', value: 'summary' },
               { name: 'Close', value: 'close' }
             )

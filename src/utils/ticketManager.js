@@ -8,6 +8,7 @@ const {
   PermissionsBitField,
 } = require('discord.js');
 const store = require('./ticketStore');
+const EMOJIS = require('./ticketEmojis');
 const {
   resolveButtonStyle,
   resolveColor,
@@ -27,12 +28,17 @@ const COLORS = {
   muted: 0x949ba4,
 };
 
-const PRIORITY_META = {
-  low: { label: 'Low', emoji: '🟢', color: COLORS.green },
-  normal: { label: 'Normal', emoji: '🔵', color: COLORS.blurple },
-  high: { label: 'High', emoji: '🟠', color: COLORS.amber },
-  urgent: { label: 'Urgent', emoji: '🔴', color: COLORS.red },
-};
+function applyEmoji(button, rawEmoji) {
+  const parsed = parseEmoji(rawEmoji);
+  if (parsed) {
+    try {
+      button.setEmoji(parsed);
+    } catch {
+      // Ignore invalid emoji gracefully
+    }
+  }
+  return button;
+}
 
 // --- Permissions ---
 
@@ -98,7 +104,7 @@ async function publishPanel(guild, panelIdOrName, targetChannel) {
   const categories = await store.listCategories(guild.id);
   const payload = buildPanelPayload(panel, categories);
 
-  // If already published in the same channel, edit in-place directly via PATCH (no messages.fetch GET)
+  // If already published in the same channel, edit in-place directly via PATCH (no GET fetch)
   if (panel.channelId === targetChannel.id && panel.messageId) {
     try {
       const edited = await targetChannel.messages.edit(panel.messageId, payload);
@@ -124,7 +130,6 @@ async function refreshPanel(guild, panelIdOrName) {
     if (!channel || !channel.isTextBased()) return false;
     const categories = await store.listCategories(guild.id);
     const payload = buildPanelPayload(panel, categories);
-    // Uses direct PATCH via channel.messages.edit — works without ReadMessageHistory!
     await channel.messages.edit(panel.messageId, payload);
     return true;
   } catch {
@@ -265,8 +270,7 @@ async function runQuickSetup(guild, { channel = null, staffRole = null, openCate
 
 function buildWelcomeEmbed(ticket, category) {
   const padded = String(ticket.number || 0).padStart(4, '0');
-  const prio = PRIORITY_META[ticket.priority] || PRIORITY_META.normal;
-  const accent = category?.color != null ? resolveColor(category.color, COLORS.brand) : prio.color;
+  const accent = category?.color != null ? resolveColor(category.color, COLORS.brand) : COLORS.brand;
 
   const title = category?.welcomeTitle
     ? `${category.welcomeTitle} • #${padded}`
@@ -278,10 +282,10 @@ function buildWelcomeEmbed(ticket, category) {
 
   const statusLabel =
     ticket.status === 'locked'
-      ? '🔒 Locked'
+      ? `${EMOJIS.statusLocked} Locked`
       : ticket.status === 'closed'
-      ? '📁 Closed'
-      : '🟢 Open';
+      ? `${EMOJIS.statusClosed} Closed`
+      : `${EMOJIS.statusOpen} Open`;
 
   const summaryLines = [
     intro,
@@ -289,10 +293,9 @@ function buildWelcomeEmbed(ticket, category) {
     '**TICKET DETAILS**',
     `> **Opened By:** <@${ticket.openerId}>`,
     `> **Category:** \`${ticket.categoryName || 'Support'}\` • **Status:** ${statusLabel}`,
-    `> **Priority:** ${prio.emoji} \`${prio.label.toUpperCase()}\` • **Claimed By:** ${
-      ticket.claimedBy ? `<@${ticket.claimedBy}>` : '`Unclaimed`'
-    }`,
-    `> **Opened:** <t:${Math.floor((ticket.createdAt || Date.now()) / 1000)}:R>`,
+    `> **Claimed By:** ${ticket.claimedBy ? `<@${ticket.claimedBy}>` : '`Unclaimed`'} • **Opened:** <t:${Math.floor(
+      (ticket.createdAt || Date.now()) / 1000
+    )}:R>`,
   ];
 
   if (ticket.subject) {
@@ -331,7 +334,6 @@ function buildTicketControlRows(ticket, config) {
   const controls = store.normalizeControls(config?.controls);
   const rows = [];
 
-  // Optional Nexis-inspired inline UserSelectMenu for instant 2-click member adding
   if (config?.inlineUserSelect && ticket.status === 'open') {
     const userMenu = new UserSelectMenuBuilder()
       .setCustomId(`rticket:inline_add:${ticket.ticketId}`)
@@ -342,29 +344,32 @@ function buildTicketControlRows(ticket, config) {
   }
 
   if (ticket.status === 'locked') {
-    rows.push(
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`rticket:reopen:${ticket.ticketId}`)
-          .setLabel('Reopen Ticket')
-          .setEmoji('🔓')
-          .setStyle(ButtonStyle.Success),
-        new ButtonBuilder()
-          .setCustomId(`rticket:summary:${ticket.ticketId}`)
-          .setLabel('Summary')
-          .setEmoji('📄')
-          .setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder()
-          .setCustomId(`rticket:delete:${ticket.ticketId}`)
-          .setLabel('Delete Ticket')
-          .setEmoji('🗑️')
-          .setStyle(ButtonStyle.Danger)
-      )
+    const reopenBtn = applyEmoji(
+      new ButtonBuilder()
+        .setCustomId(`rticket:reopen:${ticket.ticketId}`)
+        .setLabel('Reopen Ticket')
+        .setStyle(ButtonStyle.Success),
+      EMOJIS.reopen
     );
+    const summaryBtn = applyEmoji(
+      new ButtonBuilder()
+        .setCustomId(`rticket:summary:${ticket.ticketId}`)
+        .setLabel('Summary')
+        .setStyle(ButtonStyle.Secondary),
+      EMOJIS.summary
+    );
+    const deleteBtn = applyEmoji(
+      new ButtonBuilder()
+        .setCustomId(`rticket:delete:${ticket.ticketId}`)
+        .setLabel('Delete Ticket')
+        .setStyle(ButtonStyle.Danger),
+      EMOJIS.delete
+    );
+    rows.push(new ActionRowBuilder().addComponents(reopenBtn, summaryBtn, deleteBtn));
     return rows;
   }
 
-  const order = ['claim', 'addUser', 'addStaff', 'removeUser', 'priority', 'rename', 'note', 'summary', 'close'];
+  const order = ['claim', 'addUser', 'addStaff', 'removeUser', 'summary', 'close'];
   const buttons = [];
 
   for (const key of order) {
@@ -377,23 +382,17 @@ function buildTicketControlRows(ticket, config) {
 
     if (key === 'claim' && ticket.claimedBy) {
       label = cfg.unclaimLabel || 'Unclaim';
-      emojiRaw = cfg.unclaimEmoji || '↩️';
+      emojiRaw = cfg.unclaimEmoji || EMOJIS.unclaim;
       style = ButtonStyle.Secondary;
     }
 
-    const btn = new ButtonBuilder()
-      .setCustomId(`rticket:ctrl:${key}:${ticket.ticketId}`)
-      .setLabel(String(label).slice(0, 80))
-      .setStyle(style);
-
-    const parsedEmoji = parseEmoji(emojiRaw);
-    if (parsedEmoji) {
-      try {
-        btn.setEmoji(parsedEmoji);
-      } catch {
-        // Ignore invalid emoji
-      }
-    }
+    const btn = applyEmoji(
+      new ButtonBuilder()
+        .setCustomId(`rticket:ctrl:${key}:${ticket.ticketId}`)
+        .setLabel(String(label).slice(0, 80))
+        .setStyle(style),
+      emojiRaw
+    );
     buttons.push(btn);
   }
 
@@ -409,7 +408,6 @@ async function updateWelcomeMessage(channel, ticket, config, category = null) {
   try {
     const embed = buildWelcomeEmbed(ticket, category);
     const components = buildTicketControlRows(ticket, config);
-    // Uses direct PATCH via channel.messages.edit — works without ReadMessageHistory!
     await channel.messages.edit(ticket.welcomeMessageId, {
       embeds: [embed],
       components,
@@ -437,7 +435,6 @@ async function openTicket({
   }
   const config = doc.config;
 
-  // Blacklist check
   const bl = await store.getBlacklistEntry(guild.id, openerUser.id);
   if (bl) {
     throw new Error(
@@ -449,7 +446,6 @@ async function openTicket({
     throw new Error('That ticket category is currently unavailable.');
   }
 
-  // Open limits check: check category limit if overridden, else global limit
   const effectiveLimit =
     category.maxOpenPerUser !== null && category.maxOpenPerUser !== undefined
       ? Number(category.maxOpenPerUser)
@@ -473,7 +469,6 @@ async function openTicket({
     throw new Error('I need the **Manage Channels** permission to create ticket channels.');
   }
 
-  // Resolve parent category (category override -> guild default -> null)
   const parentId = category.categoryChannelId || config.defaultCategoryChannelId || null;
   let validParentId = null;
   if (parentId) {
@@ -483,7 +478,6 @@ async function openTicket({
     }
   }
 
-  // Atomic ticket number allocation
   const number = await store.nextTicketNumber(guild.id);
   const channelName = formatChannelName(category.namingFormat, {
     number,
@@ -491,7 +485,6 @@ async function openTicket({
     categoryName: category.name,
   });
 
-  // Build permission overwrites (bot does NOT require ReadMessageHistory!)
   const staffRoles = getAllowedStaffRoleIds(config, category);
   const overwrites = [
     {
@@ -561,7 +554,6 @@ async function openTicket({
     openerTag: openerUser.username,
     subject: subject || null,
     answers,
-    priority: category.defaultPriority || 'normal',
   });
 
   const mentionRoleIds = [
@@ -615,7 +607,6 @@ async function openTicket({
           `> **Channel:** <#${channel.id}> (\`${channel.name}\`)`,
           `> **Opened By:** <@${openerUser.id}>`,
           `> **Category:** \`${category.name}\``,
-          `> **Priority:** \`${(ticket.priority || 'normal').toUpperCase()}\``,
           subject ? `> **Subject:** ${subject}` : null,
         ]
           .filter(Boolean)
@@ -662,22 +653,16 @@ async function claimTicket({ guild, channel, ticket, member, config, category })
     return { ticket: updated, claimed: false };
   }
 
-  // Claim takeover protection (fixes KLORD silent claim-stealing bug)
   if (ticket.claimedBy && config.claimProtection !== false && !isTicketAdmin(member)) {
     throw new Error(
       `This ticket is already claimed by <@${ticket.claimedBy}>. Ask them to unclaim it or have an admin override.`
     );
   }
 
-  const patch = { claimedBy: member.id, lastActivity: now };
-  if (!ticket.firstResponseAt && member.id !== ticket.openerId) {
-    patch.firstResponseAt = now;
-  }
-
   const updated = await store.updateTicketRecord(
     guild.id,
     ticket.ticketId,
-    patch,
+    { claimedBy: member.id, lastActivity: now },
     {
       type: 'claimed',
       actorId: member.id,
@@ -800,111 +785,6 @@ async function removeUserFromTicket({ guild, channel, ticket, actorMember, targe
   return updated;
 }
 
-async function setTicketPriority({ guild, channel, ticket, actorMember, priority, config, category }) {
-  if (!canManageTicket(actorMember, ticket, config, category)) {
-    throw new Error('Only ticket staff can change ticket priority.');
-  }
-  if (!PRIORITY_META[priority]) {
-    throw new Error('Invalid priority level.');
-  }
-
-  const updated = await store.updateTicketRecord(
-    guild.id,
-    ticket.ticketId,
-    { priority, lastActivity: Date.now() },
-    {
-      type: 'priority',
-      actorId: actorMember.id,
-      actorName: actorMember.user.username,
-      detail: `Priority changed to ${PRIORITY_META[priority].label}`,
-    }
-  );
-
-  await updateWelcomeMessage(channel, updated, config, category);
-  const padded = String(ticket.number).padStart(4, '0');
-  await sendAuditLog(
-    guild,
-    config,
-    new EmbedBuilder()
-      .setColor(PRIORITY_META[priority].color)
-      .setTitle(`Priority Updated • #${padded}`)
-      .setDescription(
-        `> **Channel:** <#${channel.id}>\n> **By:** <@${actorMember.id}>\n> **Priority:** ${PRIORITY_META[priority].emoji} \`${PRIORITY_META[priority].label.toUpperCase()}\``
-      )
-      .setTimestamp()
-  );
-
-  return updated;
-}
-
-async function renameTicket({ guild, channel, ticket, actorMember, newName, config, category }) {
-  if (!canManageTicket(actorMember, ticket, config, category)) {
-    throw new Error('Only ticket staff can rename tickets.');
-  }
-  const sanitized = formatChannelName(newName, {
-    number: ticket.number,
-    user: { username: ticket.openerTag },
-    categoryName: ticket.categoryName,
-  });
-
-  await channel.setName(sanitized, `Renamed by ${actorMember.user.username}`);
-  const updated = await store.updateTicketRecord(
-    guild.id,
-    ticket.ticketId,
-    { channelName: sanitized, lastActivity: Date.now() },
-    {
-      type: 'renamed',
-      actorId: actorMember.id,
-      actorName: actorMember.user.username,
-      detail: `Renamed channel to #${sanitized}`,
-    }
-  );
-
-  const padded = String(ticket.number).padStart(4, '0');
-  await sendAuditLog(
-    guild,
-    config,
-    new EmbedBuilder()
-      .setColor(COLORS.blurple)
-      .setTitle(`Ticket Renamed • #${padded}`)
-      .setDescription(
-        `> **Channel:** <#${channel.id}>\n> **By:** <@${actorMember.id}>\n> **New Name:** \`${sanitized}\``
-      )
-      .setTimestamp()
-  );
-
-  return updated;
-}
-
-async function addInternalNote({ guild, channel, ticket, actorMember, text, config, category }) {
-  if (!canManageTicket(actorMember, ticket, config, category)) {
-    throw new Error('Only ticket staff can add internal notes.');
-  }
-  const clean = String(text || '').trim();
-  if (!clean) throw new Error('Note text cannot be empty.');
-
-  const updated = await store.appendTicketNote(guild.id, ticket.ticketId, {
-    authorId: actorMember.id,
-    authorName: actorMember.user.username,
-    text: clean,
-  });
-
-  const padded = String(ticket.number).padStart(4, '0');
-  await sendAuditLog(
-    guild,
-    config,
-    new EmbedBuilder()
-      .setColor(COLORS.muted)
-      .setTitle(`Internal Note Added • #${padded}`)
-      .setDescription(
-        `> **Channel:** <#${channel.id}>\n> **Author:** <@${actorMember.id}>\n> **Note:** ${clean.slice(0, 900)}`
-      )
-      .setTimestamp()
-  );
-
-  return updated;
-}
-
 async function sendCannedReply({ guild, channel, ticket, actorMember, cannedName, config, category }) {
   if (!canManageTicket(actorMember, ticket, config, category)) {
     throw new Error('Only ticket staff can send canned responses.');
@@ -913,41 +793,20 @@ async function sendCannedReply({ guild, channel, ticket, actorMember, cannedName
   if (!canned) throw new Error(`Canned response "${cannedName}" not found.`);
 
   await channel.send({ content: canned.content });
-  const now = Date.now();
-  const patch = { lastActivity: now };
-  if (!ticket.firstResponseAt && actorMember.id !== ticket.openerId) {
-    patch.firstResponseAt = now;
-  }
-
-  return store.updateTicketRecord(guild.id, ticket.ticketId, patch, {
-    type: 'canned',
-    actorId: actorMember.id,
-    actorName: actorMember.user.username,
-    detail: `Sent canned response "${canned.name}"`,
-  });
+  return store.updateTicketRecord(
+    guild.id,
+    ticket.ticketId,
+    { lastActivity: Date.now() },
+    {
+      type: 'canned',
+      actorId: actorMember.id,
+      actorName: actorMember.user.username,
+      detail: `Sent canned response "${canned.name}"`,
+    }
+  );
 }
 
 // --- Closing, Archiving, Deleting & Reopening ---
-
-function buildFeedbackRow(guildId, ticketId) {
-  const styles = [
-    ButtonStyle.Danger,
-    ButtonStyle.Danger,
-    ButtonStyle.Secondary,
-    ButtonStyle.Success,
-    ButtonStyle.Success,
-  ];
-  const row = new ActionRowBuilder();
-  for (let rating = 1; rating <= 5; rating += 1) {
-    row.addComponents(
-      new ButtonBuilder()
-        .setCustomId(`rticket:rate:${guildId}:${ticketId}:${rating}`)
-        .setLabel(`${rating} ★`)
-        .setStyle(styles[rating - 1])
-    );
-  }
-  return row;
-}
 
 async function closeTicket({
   guild,
@@ -1002,17 +861,14 @@ async function closeTicket({
 
   const guildIconUrl = typeof guild.iconURL === 'function' ? guild.iconURL({ extension: 'png', size: 128 }) : null;
 
-  // Generate interaction-based HTML Ticket Summaries (staff copy includes internal notes; member copy strips them)
-  const staffSummaryAttachment = createSummaryAttachment(updated, {
-    guildName: guild.name,
-    guildIconUrl,
-    includeStaffNotes: true,
-  });
-
-  // 1. Send staff summary to Summary/Archive Channel
+  // 1. Send HTML summary to Summary/Archive Channel
   if (config.summaryChannelId) {
     const sumChan = await guild.channels.fetch(config.summaryChannelId).catch(() => null);
     if (sumChan && sumChan.isTextBased()) {
+      const summaryAttachment = createSummaryAttachment(updated, {
+        guildName: guild.name,
+        guildIconUrl,
+      });
       const sumEmbed = new EmbedBuilder()
         .setColor(shouldDelete ? COLORS.red : COLORS.blurple)
         .setTitle(`Ticket Summary • #${padded}`)
@@ -1026,9 +882,9 @@ async function closeTicket({
             `> **Duration:** \`${formatDuration(now - (updated.createdAt || now))}\``,
           ].join('\n')
         )
-        .setFooter({ text: 'RedFish Ticket Summary (Staff Copy)' })
+        .setFooter({ text: 'RedFish Ticket Summary' })
         .setTimestamp(now);
-      await sumChan.send({ embeds: [sumEmbed], files: [staffSummaryAttachment] }).catch(() => {});
+      await sumChan.send({ embeds: [sumEmbed], files: [summaryAttachment] }).catch(() => {});
     }
   }
 
@@ -1050,48 +906,29 @@ async function closeTicket({
       .setTimestamp(now)
   );
 
-  // 3. DM Opener (Summary copy without internal notes + optional 1–5★ CSAT feedback buttons)
+  // 3. DM Opener HTML Summary copy
   const shouldNotifyOpener = !isOpener || isAutoClose;
-  if (shouldNotifyOpener && (config.dmSummary || config.feedbackEnabled)) {
+  if (shouldNotifyOpener && config.dmSummary) {
     const openerUser = await guild.client.users.fetch(updated.openerId).catch(() => null);
     if (openerUser) {
-      if (config.dmSummary) {
-        const memberSummaryAttachment = createSummaryAttachment(updated, {
-          guildName: guild.name,
-          guildIconUrl,
-          includeStaffNotes: false,
-        });
-        const dmEmbed = new EmbedBuilder()
-          .setColor(COLORS.brand)
-          .setTitle(`Ticket #${padded} Closed — ${guild.name}`)
-          .setDescription(
-            [
-              `Your **${updated.categoryName || 'Support'}** ticket has been closed.`,
-              `> **Reason:** ${finalReason}`,
-              `> **Duration:** \`${formatDuration(now - (updated.createdAt || now))}\``,
-              '',
-              'Attached is a copy of your ticket summary for your records.',
-            ].join('\n')
-          )
-          .setTimestamp(now);
-        await openerUser.send({ embeds: [dmEmbed], files: [memberSummaryAttachment] }).catch(() => {});
-      }
-
-      if (config.feedbackEnabled) {
-        const fbEmbed = new EmbedBuilder()
-          .setColor(COLORS.brand)
-          .setTitle(`Rate Your Support Experience • #${padded}`)
-          .setDescription(
-            `How satisfied were you with the support you received in **${guild.name}**?\nClick a star rating below!`
-          )
-          .setFooter({ text: `Ticket #${padded} • Optional feedback` });
-        await openerUser
-          .send({
-            embeds: [fbEmbed],
-            components: [buildFeedbackRow(guild.id, updated.ticketId)],
-          })
-          .catch(() => {});
-      }
+      const memberSummaryAttachment = createSummaryAttachment(updated, {
+        guildName: guild.name,
+        guildIconUrl,
+      });
+      const dmEmbed = new EmbedBuilder()
+        .setColor(COLORS.brand)
+        .setTitle(`Ticket #${padded} Closed — ${guild.name}`)
+        .setDescription(
+          [
+            `Your **${updated.categoryName || 'Support'}** ticket has been closed.`,
+            `> **Reason:** ${finalReason}`,
+            `> **Duration:** \`${formatDuration(now - (updated.createdAt || now))}\``,
+            '',
+            'Attached is a copy of your ticket summary for your records.',
+          ].join('\n')
+        )
+        .setTimestamp(now);
+      await openerUser.send({ embeds: [dmEmbed], files: [memberSummaryAttachment] }).catch(() => {});
     }
   }
 
@@ -1100,15 +937,15 @@ async function closeTicket({
     const closedEmbed = new EmbedBuilder()
       .setColor(COLORS.dark)
       .setTitle(`Ticket #${padded} Closed`)
-      .setDescription(`> **Closed By:** ${actorUser ? `<@${actorUser.id}>` : '`Auto-Close`'}\n> **Reason:** ${finalReason}\n\nThis channel will be deleted in **3 seconds**.`)
+      .setDescription(
+        `> **Closed By:** ${actorUser ? `<@${actorUser.id}>` : '`Auto-Close`'}\n> **Reason:** ${finalReason}\n\nThis channel will be deleted in **3 seconds**.`
+      )
       .setTimestamp(now);
     await channel.send({ embeds: [closedEmbed] }).catch(() => {});
     setTimeout(() => {
       channel.delete(`Ticket #${padded} closed: ${finalReason}`).catch(() => {});
     }, 3000);
   } else {
-    // LOCK / ARCHIVE MODE:
-    // Lock ALL non-staff participants (fixes KLORD bug where added users could keep messaging!)
     const nonStaffParticipants = [...new Set([updated.openerId, ...(updated.participants || [])])].filter(
       (id) => !(updated.staffIds || []).includes(id)
     );
@@ -1119,7 +956,6 @@ async function closeTicket({
         .catch(() => {});
     }
 
-    // Optionally move to Closed Discord Category (from Nexis_Bot!)
     const closedCatId = category?.closedCategoryChannelId || config.closedCategoryChannelId || null;
     if (closedCatId && channel.parentId !== closedCatId) {
       const closedCat = await guild.channels.fetch(closedCatId).catch(() => null);
@@ -1128,7 +964,6 @@ async function closeTicket({
       }
     }
 
-    // Prefix channel name with closed- once (fixes RedFish repeated "Archived" bug)
     if (!channel.name.startsWith('closed-')) {
       const lockedName = `closed-${channel.name}`.slice(0, 100);
       await channel.setName(lockedName).catch(() => {});
@@ -1139,7 +974,7 @@ async function closeTicket({
 
     const lockEmbed = new EmbedBuilder()
       .setColor(COLORS.dark)
-      .setTitle(`🔒 Ticket #${padded} Locked`)
+      .setTitle(`${EMOJIS.statusLocked} Ticket #${padded} Locked`)
       .setDescription(
         [
           `> **Closed By:** ${actorUser ? `<@${actorUser.id}>` : '`Auto-Close`'}`,
@@ -1150,19 +985,23 @@ async function closeTicket({
       )
       .setTimestamp(now);
 
-    const lockRow = new ActionRowBuilder().addComponents(
+    const reopenBtn = applyEmoji(
       new ButtonBuilder()
         .setCustomId(`rticket:reopen:${updated.ticketId}`)
         .setLabel('Reopen Ticket')
-        .setEmoji('🔓')
         .setStyle(ButtonStyle.Success),
+      EMOJIS.reopen
+    );
+    const deleteBtn = applyEmoji(
       new ButtonBuilder()
         .setCustomId(`rticket:delete:${updated.ticketId}`)
         .setLabel('Delete Ticket')
-        .setEmoji('🗑️')
-        .setStyle(ButtonStyle.Danger)
+        .setStyle(ButtonStyle.Danger),
+      EMOJIS.delete
     );
-    await channel.send({ embeds: [lockEmbed], components: [lockRow] }).catch(() => {});
+    await channel
+      .send({ embeds: [lockEmbed], components: [new ActionRowBuilder().addComponents(reopenBtn, deleteBtn)] })
+      .catch(() => {});
   }
 
   return updated;
@@ -1210,7 +1049,6 @@ async function reopenTicket({ guild, channel, ticket, actorMember, config, categ
     throw new Error('This ticket is already open.');
   }
 
-  // Restore ALL participants (opener + added users)
   const allParticipants = [...new Set([ticket.openerId, ...(ticket.participants || [])])];
   for (const userId of allParticipants) {
     await channel.permissionOverwrites
@@ -1224,7 +1062,6 @@ async function reopenTicket({ guild, channel, ticket, actorMember, config, categ
       .catch(() => {});
   }
 
-  // Move back to Open Category if configured
   const openCatId = category?.categoryChannelId || config.defaultCategoryChannelId || null;
   if (openCatId && channel.parentId !== openCatId) {
     const openCat = await guild.channels.fetch(openCatId).catch(() => null);
@@ -1273,86 +1110,6 @@ async function reopenTicket({ guild, channel, ticket, actorMember, config, categ
   );
 
   return updated;
-}
-
-async function recordFeedback({ client, guildId, ticketId, user, rating, comment = null }) {
-  const ticket = await store.getTicketById(guildId, ticketId);
-  if (!ticket) throw new Error('Ticket record not found.');
-  if (ticket.openerId !== user.id) {
-    throw new Error('Only the ticket opener can submit feedback for this ticket.');
-  }
-
-  const updated = await store.setTicketFeedback(guildId, ticketId, {
-    rating,
-    comment,
-    by: user.id,
-    byName: user.username,
-  });
-
-  const guild = client.guilds.cache.get(guildId) || (await client.guilds.fetch(guildId).catch(() => null));
-  if (guild) {
-    const config = await store.getGuildConfig(guildId);
-    const padded = String(ticket.number).padStart(4, '0');
-    const stars = '★'.repeat(rating) + '☆'.repeat(5 - rating);
-    const color = rating >= 4 ? COLORS.green : rating === 3 ? COLORS.amber : COLORS.red;
-    await sendAuditLog(
-      guild,
-      config,
-      new EmbedBuilder()
-        .setColor(color)
-        .setTitle(`Ticket Feedback Received • #${padded}`)
-        .setDescription(
-          [
-            `> **Member:** <@${user.id}>`,
-            `> **Rating:** ${stars} (\`${rating}/5\`)`,
-            comment ? `> **Comment:** ${comment}` : null,
-          ]
-            .filter(Boolean)
-            .join('\n')
-        )
-        .setTimestamp()
-    );
-  }
-
-  return updated;
-}
-
-// --- Stats Embed ---
-
-function buildStatsEmbed(guild, stats) {
-  const catLines = Object.entries(stats.byCategory)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 8)
-    .map(([name, count]) => `> • **${name}:** \`${count}\``)
-    .join('\n');
-
-  const prioLine = `🟢 Low: \`${stats.byPriority.low}\` • 🔵 Normal: \`${stats.byPriority.normal}\` • 🟠 High: \`${stats.byPriority.high}\` • 🔴 Urgent: \`${stats.byPriority.urgent}\``;
-  const ratingLine = stats.avgRating
-    ? `\`${stats.avgRating} / 5.0\` (${stats.ratingCount} response${stats.ratingCount === 1 ? '' : 's'})`
-    : '`No ratings yet`';
-
-  return new EmbedBuilder()
-    .setColor(COLORS.brand)
-    .setTitle(`${guild.name.toUpperCase()} — TICKET ANALYTICS`)
-    .setDescription(
-      [
-        '**OVERVIEW**',
-        `> **Total:** \`${stats.total}\` • **Open:** \`${stats.open}\` • **Locked:** \`${stats.locked}\` • **Closed:** \`${stats.closed}\``,
-        `> **Claimed:** \`${stats.claimed}\``,
-        '',
-        '**PERFORMANCE & SATISFACTION**',
-        `> **Avg First Response:** \`${formatDuration(stats.avgFirstResponseMs)}\``,
-        `> **Avg Resolution Time:** \`${formatDuration(stats.avgResolutionMs)}\``,
-        `> **CSAT Rating:** ${ratingLine}`,
-        '',
-        '**BY PRIORITY**',
-        `> ${prioLine}`,
-        '',
-        '**TOP CATEGORIES**',
-        catLines || '> No ticket data yet.',
-      ].join('\n')
-    )
-    .setTimestamp();
 }
 
 // --- Multi-Cluster Safe Auto-Close Loop ---
@@ -1424,7 +1181,7 @@ async function runAutoClose(client) {
 
 module.exports = {
   COLORS,
-  PRIORITY_META,
+  applyEmoji,
   isTicketAdmin,
   isStaffFor,
   canManageTicket,
@@ -1441,14 +1198,9 @@ module.exports = {
   claimTicket,
   addUsersToTicket,
   removeUserFromTicket,
-  setTicketPriority,
-  renameTicket,
-  addInternalNote,
   sendCannedReply,
   closeTicket,
   deleteLockedTicket,
   reopenTicket,
-  recordFeedback,
-  buildStatsEmbed,
   runAutoClose,
 };

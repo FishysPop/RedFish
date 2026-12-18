@@ -1,13 +1,12 @@
 const store = require('../../utils/ticketStore');
-const manager = require('../../utils/ticketManager');
 
 // Throttle DB lastActivity writes to at most once every 60 seconds per channel
 const lastWriteByChannel = new Map();
 const THROTTLE_MS = 60_000;
 
 /**
- * Tracks lastActivity (for auto-close) and firstResponseAt (for analytics)
- * using ONLY message metadata (channelId, guildId, author.id) — NEVER reads message.content.
+ * Tracks lastActivity (for inactivity auto-close) using ONLY message metadata
+ * (channelId, guildId, author.bot) — NEVER reads message.content.
  * Uses an O(1) in-memory open ticket channel Set so non-ticket messages incur zero DB overhead.
  */
 module.exports = async (message) => {
@@ -17,6 +16,8 @@ module.exports = async (message) => {
   try {
     const now = Date.now();
     const lastWrite = lastWriteByChannel.get(message.channelId) || 0;
+    if (now - lastWrite < THROTTLE_MS) return;
+
     const ticket = await store.getTicketByChannel(message.guildId, message.channelId);
     if (!ticket || ticket.status !== 'open') {
       store.untrackOpenChannel(message.channelId);
@@ -24,20 +25,8 @@ module.exports = async (message) => {
       return;
     }
 
-    const needsFirstResponse = !ticket.firstResponseAt && message.author.id !== ticket.openerId;
-    if (!needsFirstResponse && now - lastWrite < THROTTLE_MS) return;
-
-    const patch = { lastActivity: now };
-    if (needsFirstResponse) {
-      const doc = await store.getGuildDoc(message.guildId, { createIfMissing: false });
-      const category = doc?.categories?.find((c) => c.id === ticket.categoryId) || null;
-      if (doc && manager.canManageTicket(message.member, ticket, doc.config, category)) {
-        patch.firstResponseAt = now;
-      }
-    }
-
     lastWriteByChannel.set(message.channelId, now);
-    await store.updateTicketRecord(message.guildId, ticket.ticketId, patch);
+    await store.updateTicketRecord(message.guildId, ticket.ticketId, { lastActivity: now });
   } catch (err) {
     console.error('[TicketActivity] Error:', err);
   }

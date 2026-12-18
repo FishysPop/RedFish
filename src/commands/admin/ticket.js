@@ -12,6 +12,7 @@ const {
 const store = require('../../utils/ticketStore');
 const manager = require('../../utils/ticketManager');
 const setup = require('../../utils/ticketSetupPanel');
+const EMOJIS = require('../../utils/ticketEmojis');
 const { buildIntakeModal } = require('../../utils/ticketPanels');
 const { createSummaryAttachment } = require('../../utils/ticketSummary');
 
@@ -126,39 +127,6 @@ module.exports = {
     )
     .addSubcommand((sub) =>
       sub
-        .setName('rename')
-        .setDescription('(Staff) Rename the current ticket channel')
-        .addStringOption((opt) =>
-          opt.setName('name').setDescription('New channel name').setRequired(true)
-        )
-    )
-    .addSubcommand((sub) =>
-      sub
-        .setName('priority')
-        .setDescription('(Staff) Change the priority of the current ticket')
-        .addStringOption((opt) =>
-          opt
-            .setName('level')
-            .setDescription('Priority level')
-            .addChoices(
-              { name: '🟢 Low', value: 'low' },
-              { name: '🔵 Normal', value: 'normal' },
-              { name: '🟠 High', value: 'high' },
-              { name: '🔴 Urgent', value: 'urgent' }
-            )
-            .setRequired(true)
-        )
-    )
-    .addSubcommand((sub) =>
-      sub
-        .setName('note')
-        .setDescription('(Staff) Add a private internal staff note to this ticket')
-        .addStringOption((opt) =>
-          opt.setName('text').setDescription('Internal note text').setRequired(true)
-        )
-    )
-    .addSubcommand((sub) =>
-      sub
         .setName('reply')
         .setDescription('(Staff) Send a saved canned response into this ticket')
         .addStringOption((opt) =>
@@ -170,7 +138,7 @@ module.exports = {
         )
     )
     .addSubcommand((sub) =>
-      sub.setName('info').setDescription('View details, answers, and notes for the current ticket')
+      sub.setName('info').setDescription('View details and answers for the current ticket')
     )
     .addSubcommand((sub) =>
       sub
@@ -194,9 +162,6 @@ module.exports = {
         .addStringOption((opt) =>
           opt.setName('query').setDescription('Search keyword').setRequired(false)
         )
-    )
-    .addSubcommand((sub) =>
-      sub.setName('stats').setDescription('(Staff) View server ticket analytics & CSAT scores')
     )
     .addSubcommand((sub) =>
       sub
@@ -324,15 +289,18 @@ module.exports = {
               .join('\n')
           );
 
-        const row = new ActionRowBuilder().addComponents(
+        const dashBtn = manager.applyEmoji(
           new ButtonBuilder()
             .setCustomId('rtsetup:nav:home')
             .setLabel('Open Configuration Dashboard')
-            .setEmoji('⚙️')
-            .setStyle(ButtonStyle.Primary)
+            .setStyle(ButtonStyle.Primary),
+          EMOJIS.settings
         );
 
-        return interaction.editReply({ embeds: [doneEmbed], components: [row] });
+        return interaction.editReply({
+          embeds: [doneEmbed],
+          components: [new ActionRowBuilder().addComponents(dashBtn)],
+        });
       }
 
       // --- ADMIN: /ticket setup ---
@@ -426,7 +394,7 @@ module.exports = {
               }))
             );
           return interaction.reply({
-            content: '🎫 Choose a category to open your ticket:',
+            content: `${EMOJIS.ticket} Choose a category to open your ticket:`,
             components: [new ActionRowBuilder().addComponents(menu)],
             flags: MessageFlags.Ephemeral,
           });
@@ -462,7 +430,7 @@ module.exports = {
         return interaction.editReply({ content: `✅ Ticket created: <#${channel.id}>` });
       }
 
-      // --- STAFF: /ticket archive & /ticket stats (can be run anywhere in guild) ---
+      // --- STAFF: /ticket archive ---
       if (sub === 'archive') {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         const config = await store.getGuildConfig(guild.id);
@@ -477,10 +445,9 @@ module.exports = {
           const attachment = createSummaryAttachment(record, {
             guildName: guild.name,
             guildIconUrl: guild.iconURL({ extension: 'png', size: 128 }),
-            includeStaffNotes: true,
           });
           return interaction.editReply({
-            content: `📄 Summary for Ticket **#${String(record.number).padStart(4, '0')}** (${record.categoryName}):`,
+            content: `${EMOJIS.summary} Summary for Ticket **#${String(record.number).padStart(4, '0')}** (${record.categoryName}):`,
             files: [attachment],
           });
         }
@@ -515,27 +482,19 @@ module.exports = {
           const row = new ActionRowBuilder();
           for (const t of matches.slice(i, i + 5)) {
             row.addComponents(
-              new ButtonBuilder()
-                .setCustomId(`rticket:archive_dl:${t.ticketId}`)
-                .setLabel(`#${String(t.number).padStart(4, '0')}`)
-                .setEmoji('📄')
-                .setStyle(ButtonStyle.Secondary)
+              manager.applyEmoji(
+                new ButtonBuilder()
+                  .setCustomId(`rticket:archive_dl:${t.ticketId}`)
+                  .setLabel(`#${String(t.number).padStart(4, '0')}`)
+                  .setStyle(ButtonStyle.Secondary),
+                EMOJIS.summary
+              )
             );
           }
           rows.push(row);
         }
 
         return interaction.editReply({ embeds: [embed], components: rows });
-      }
-
-      if (sub === 'stats') {
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        const config = await store.getGuildConfig(guild.id);
-        if (!manager.isStaffFor(interaction.member, config)) {
-          return interaction.editReply({ content: '❌ Only ticket staff can view ticket analytics.' });
-        }
-        const stats = await store.getStats(guild.id);
-        return interaction.editReply({ embeds: [manager.buildStatsEmbed(guild, stats)] });
       }
 
       // --- IN-TICKET COMMANDS ---
@@ -570,7 +529,7 @@ module.exports = {
           content:
             forceDelete || config.closeAction === 'delete'
               ? '✅ Ticket closed. Channel will be deleted in 3 seconds.'
-              : '🔒 Ticket locked and archived.',
+              : `${EMOJIS.close} Ticket locked and archived.`,
         });
       }
 
@@ -587,7 +546,7 @@ module.exports = {
           embeds: [
             new EmbedBuilder()
               .setColor(manager.COLORS.green)
-              .setDescription(`🔓 Ticket reopened by <@${interaction.user.id}>.`),
+              .setDescription(`${EMOJIS.reopen} Ticket reopened by <@${interaction.user.id}>.`),
           ],
         });
         return interaction.editReply({ content: '✅ Ticket reopened.' });
@@ -608,8 +567,8 @@ module.exports = {
               .setColor(claimed ? manager.COLORS.green : manager.COLORS.muted)
               .setDescription(
                 claimed
-                  ? `✋ <@${interaction.user.id}> has **claimed** this ticket.`
-                  : `↩️ <@${interaction.user.id}> has **unclaimed** this ticket.`
+                  ? `${EMOJIS.claim} <@${interaction.user.id}> has **claimed** this ticket.`
+                  : `${EMOJIS.unclaim} <@${interaction.user.id}> has **unclaimed** this ticket.`
               ),
           ],
         });
@@ -630,7 +589,7 @@ module.exports = {
           asStaff,
         });
         await interaction.channel.send({
-          content: `${asStaff ? '🛡️' : '➕'} <@${target.id}> was added ${
+          content: `${asStaff ? EMOJIS.addStaff : EMOJIS.addUser} <@${target.id}> was added ${
             asStaff ? 'as ad-hoc ticket staff ' : ''
           }by <@${interaction.user.id}>.`,
         });
@@ -649,59 +608,9 @@ module.exports = {
           category,
         });
         await interaction.channel.send({
-          content: `➖ <@${target.id}> was removed from this ticket by <@${interaction.user.id}>.`,
+          content: `${EMOJIS.removeUser} <@${target.id}> was removed from this ticket by <@${interaction.user.id}>.`,
         });
         return interaction.editReply({ content: `✅ Removed <@${target.id}>.` });
-      }
-
-      if (sub === 'rename') {
-        const newName = interaction.options.getString('name');
-        const updated = await manager.renameTicket({
-          guild,
-          channel: interaction.channel,
-          ticket,
-          actorMember: interaction.member,
-          newName,
-          config,
-          category,
-        });
-        return interaction.editReply({ content: `✅ Renamed ticket channel to **#${updated.channelName}**.` });
-      }
-
-      if (sub === 'priority') {
-        const level = interaction.options.getString('level');
-        await manager.setTicketPriority({
-          guild,
-          channel: interaction.channel,
-          ticket,
-          actorMember: interaction.member,
-          priority: level,
-          config,
-          category,
-        });
-        const meta = manager.PRIORITY_META[level];
-        await interaction.channel.send({
-          embeds: [
-            new EmbedBuilder()
-              .setColor(meta.color)
-              .setDescription(`${meta.emoji} Priority set to **${meta.label}** by <@${interaction.user.id}>.`),
-          ],
-        });
-        return interaction.editReply({ content: `✅ Priority set to **${meta.label}**.` });
-      }
-
-      if (sub === 'note') {
-        const text = interaction.options.getString('text');
-        await manager.addInternalNote({
-          guild,
-          channel: interaction.channel,
-          ticket,
-          actorMember: interaction.member,
-          text,
-          config,
-          category,
-        });
-        return interaction.editReply({ content: '📝 Private staff note added.' });
       }
 
       if (sub === 'reply') {
@@ -726,25 +635,21 @@ module.exports = {
         const attachment = createSummaryAttachment(ticket, {
           guildName: guild.name,
           guildIconUrl: guild.iconURL({ extension: 'png', size: 128 }),
-          includeStaffNotes: isStaff,
         });
         return interaction.editReply({
-          content: `📄 Interactive HTML Summary for Ticket **#${String(ticket.number).padStart(4, '0')}**:`,
+          content: `${EMOJIS.summary} Interactive HTML Summary for Ticket **#${String(ticket.number).padStart(4, '0')}**:`,
           files: [attachment],
         });
       }
 
       if (sub === 'info') {
-        const isStaff = manager.canManageTicket(interaction.member, ticket, config, category);
         const padded = String(ticket.number).padStart(4, '0');
-        const prio = manager.PRIORITY_META[ticket.priority] || manager.PRIORITY_META.normal;
         const infoEmbed = new EmbedBuilder()
-          .setColor(prio.color)
+          .setColor(manager.COLORS.brand)
           .setTitle(`TICKET INFO • #${padded}`)
           .setDescription(
             [
               `> **Status:** \`${ticket.status.toUpperCase()}\` • **Category:** \`${ticket.categoryName}\``,
-              `> **Priority:** ${prio.emoji} \`${prio.label.toUpperCase()}\``,
               `> **Opener:** <@${ticket.openerId}> • **Claimed By:** ${
                 ticket.claimedBy ? `<@${ticket.claimedBy}>` : '`Unclaimed`'
               }`,
@@ -758,17 +663,6 @@ module.exports = {
               .filter(Boolean)
               .join('\n')
           );
-
-        if (isStaff && (ticket.notes || []).length) {
-          infoEmbed.addFields({
-            name: `Private Staff Notes (${ticket.notes.length})`,
-            value: ticket.notes
-              .slice(-5)
-              .map((n) => `• **${n.authorName}** (<t:${Math.floor(n.at / 1000)}:R>): ${n.text}`)
-              .join('\n')
-              .slice(0, 1024),
-          });
-        }
 
         return interaction.editReply({ embeds: [infoEmbed] });
       }

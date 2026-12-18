@@ -8,32 +8,12 @@ const answerSchema = new Schema(
   { _id: false }
 );
 
-const noteSchema = new Schema(
-  {
-    authorId: { type: String, required: true },
-    authorName: { type: String, required: true },
-    text: { type: String, required: true },
-    at: { type: Number, default: () => Date.now() },
-  },
-  { _id: false }
-);
-
 const eventSchema = new Schema(
   {
     type: { type: String, required: true },
     actorId: { type: String, default: null },
     actorName: { type: String, default: 'System' },
     detail: { type: String, default: '' },
-    at: { type: Number, default: () => Date.now() },
-  },
-  { _id: false }
-);
-
-const feedbackSchema = new Schema(
-  {
-    rating: { type: Number, min: 1, max: 5, required: true },
-    comment: { type: String, default: null },
-    by: { type: String, required: true },
     at: { type: Number, default: () => Date.now() },
   },
   { _id: false }
@@ -59,24 +39,16 @@ const ticketRecordSchema = new Schema(
       default: 'open',
       index: true,
     },
-    priority: {
-      type: String,
-      enum: ['low', 'normal', 'high', 'urgent'],
-      default: 'normal',
-    },
     claimedBy: { type: String, default: null },
     participants: { type: [String], default: [] },
     staffIds: { type: [String], default: [] },
     welcomeMessageId: { type: String, default: null },
     createdAt: { type: Number, default: () => Date.now() },
     lastActivity: { type: Number, default: () => Date.now() },
-    firstResponseAt: { type: Number, default: null },
     closedAt: { type: Number, default: null },
     closedBy: { type: String, default: null },
     closeReason: { type: String, default: null },
-    notes: { type: [noteSchema], default: [] },
     events: { type: [eventSchema], default: [] },
-    feedback: { type: feedbackSchema, default: null },
   },
   { minimize: false }
 );

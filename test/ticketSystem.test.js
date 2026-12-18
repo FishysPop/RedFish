@@ -491,7 +491,7 @@ describe('RedFish Upgraded Ticket System', () => {
     assert.ok(!allPanels[0].categoryIds.includes(c2.id));
   });
 
-  test('HTML Ticket Summary escapes XSS, separates staff notes from opener copy, and needs zero message content', () => {
+  test('HTML Ticket Summary escapes XSS, renders Q&A and timeline cleanly, and needs zero message content', () => {
     const ticket = {
       ticketId: 'ticket_1',
       number: 12,
@@ -500,38 +500,40 @@ describe('RedFish Upgraded Ticket System', () => {
       openerId: 'user_1',
       openerTag: '<script>alert(1)</script>',
       status: 'locked',
-      priority: 'high',
       claimedBy: 'staff_1',
       createdAt: Date.now() - 120_000,
-      firstResponseAt: Date.now() - 90_000,
       closedAt: Date.now(),
       closeReason: 'Resolved cleanly',
       participants: ['user_1', 'user_2'],
       staffIds: ['staff_2'],
       answers: [{ question: 'Issue?', answer: 'Need <b>help</b>' }],
-      notes: [{ authorId: 'staff_1', authorName: 'Mod', text: 'SECRET_STAFF_NOTE', at: Date.now() }],
       events: [
         { type: 'opened', actorId: 'user_1', actorName: 'Fishy', detail: 'Opened', at: Date.now() - 120_000 },
-        { type: 'note', actorId: 'staff_1', actorName: 'Mod', detail: 'Added internal note', at: Date.now() - 60_000 },
+        { type: 'claimed', actorId: 'staff_1', actorName: 'Mod', detail: 'Claimed ticket', at: Date.now() - 60_000 },
       ],
-      feedback: { rating: 5, comment: 'Super fast!', by: 'user_1', at: Date.now() },
     };
 
-    const staffHtml = summary.generateTicketSummaryHtml(ticket, {
+    const html = summary.generateTicketSummaryHtml(ticket, {
       guildName: 'RedFish',
-      includeStaffNotes: true,
-    });
-    const memberHtml = summary.generateTicketSummaryHtml(ticket, {
-      guildName: 'RedFish',
-      includeStaffNotes: false,
     });
 
-    assert.ok(!staffHtml.includes('<script>alert(1)</script>'));
-    assert.ok(staffHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
-    assert.ok(staffHtml.includes('SECRET_STAFF_NOTE'));
-    assert.ok(!memberHtml.includes('SECRET_STAFF_NOTE'));
-    assert.ok(memberHtml.includes('★★★★★ (5/5)'));
-    assert.ok(memberHtml.includes('no message content permission required'));
+    assert.ok(!html.includes('<script>alert(1)</script>'));
+    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(html.includes('Need &lt;b&gt;help&lt;/b&gt;'));
+    assert.ok(html.includes('Claimed ticket'));
+    assert.ok(html.includes('no message content permission required'));
+  });
+
+  test('streamlined controls exclude notes, rename, and priority, and ticketEmojis centralizes all slots', () => {
+    assert.deepEqual(store.CONTROL_KEYS, ['claim', 'addUser', 'addStaff', 'removeUser', 'summary', 'close']);
+    const emojis = require('../src/utils/ticketEmojis');
+    for (const key of [
+      'ticket', 'settings', 'generalSupport', 'serverSupport', 'reportIssue',
+      'claim', 'unclaim', 'addUser', 'addStaff', 'removeUser',
+      'summary', 'close', 'reopen', 'delete', 'statusOpen', 'statusClosed',
+    ]) {
+      assert.ok(typeof emojis[key] === 'string' && emojis[key].length > 0, `Missing emoji key ${key}`);
+    }
   });
 
   test('full end-to-end lifecycle works with ZERO channel.messages.fetch calls (no ReadMessageHistory)', async () => {
@@ -557,7 +559,6 @@ describe('RedFish Upgraded Ticket System', () => {
       closeAction: 'lock',
       claimProtection: true,
       dmSummary: true,
-      feedbackEnabled: true,
     });
 
     // Live panel refresh uses PATCH (messages.edit), NEVER messages.fetch!
@@ -616,7 +617,7 @@ describe('RedFish Upgraded Ticket System', () => {
       /already claimed/
     );
 
-    // 4. Add participant + add ad-hoc staff + internal note
+    // 4. Add participant
     const addRes = await manager.addUsersToTicket({
       guild,
       channel,
@@ -629,22 +630,11 @@ describe('RedFish Upgraded Ticket System', () => {
     });
     assert.ok(addRes.ticket.participants.includes('u_friend'));
 
-    const noted = await manager.addInternalNote({
-      guild,
-      channel,
-      ticket: addRes.ticket,
-      actorMember: staff1,
-      text: 'Verified user details privately',
-      config: doc.config,
-      category,
-    });
-    assert.equal(noted.notes.length, 1);
-
-    // 5. Close in LOCK mode -> locks BOTH opener AND added participant, moves to closedCat, DMs opener without notes, sends staff copy with notes
+    // 5. Close in LOCK mode -> locks BOTH opener AND added participant, moves to closedCat, sends HTML summary DM (no CSAT DM)
     const closed = await manager.closeTicket({
       guild,
       channel,
-      ticket: noted,
+      ticket: addRes.ticket,
       actorUser: staff1.user,
       actorMember: staff1,
       reason: 'All sorted!',
@@ -656,15 +646,9 @@ describe('RedFish Upgraded Ticket System', () => {
     assert.equal(channel.overwrites.get('u_opener').SendMessages, false);
     assert.equal(channel.overwrites.get('u_friend').SendMessages, false);
     assert.equal(summaryChan.sentMessages.length, 1);
-    assert.equal(sentDms.length, 2); // 1 summary DM + 1 CSAT rating DM
+    assert.equal(sentDms.length, 1); // Only HTML summary DM (CSAT removed)
 
-    // Verify opener DM HTML stripped internal staff note while staff channel HTML kept it
-    const staffHtml = summaryChan.sentMessages[0].files[0].attachment.toString('utf8');
-    const openerHtml = sentDms[0].payload.files[0].attachment.toString('utf8');
-    assert.ok(staffHtml.includes('Verified user details privately'));
-    assert.ok(!openerHtml.includes('Verified user details privately'));
-
-    // 6. Reopen restores BOTH opener AND added participant and moves back to openCat
+    // 6. Reopen restores BOTH opener AND added participant
     const reopened = await manager.reopenTicket({
       guild,
       channel,
@@ -677,28 +661,13 @@ describe('RedFish Upgraded Ticket System', () => {
     assert.equal(channel.overwrites.get('u_opener').SendMessages, true);
     assert.equal(channel.overwrites.get('u_friend').SendMessages, true);
 
-    // 7. Record CSAT Feedback & check analytics
-    await manager.recordFeedback({
-      client: guild.client,
-      guildId: guild.id,
-      ticketId: reopened.ticketId,
-      user: opener,
-      rating: 5,
-      comment: 'Awesome support!',
-    });
-
-    const stats = await store.getStats(guild.id);
-    assert.equal(stats.total, 1);
-    assert.equal(stats.avgRating, 5);
-    assert.equal(stats.ratingCount, 1);
-
-    // 8. Dashboard & Dual-Embed Preview build cleanly
+    // 7. Dashboard & Dual-Embed Preview build cleanly
     const dash = await setupPanel.buildSetupDashboard(guild);
     assert.equal(dash.embeds.length, 1);
     const embedStudio = await setupPanel.buildEmbedEditor(guild, quick.panel.id);
-    assert.equal(embedStudio.embeds.length, 2); // Settings + Live Preview
+    assert.equal(embedStudio.embeds.length, 2);
 
-    // 9. Canned response works and updates firstResponseAt / audit timeline
+    // 8. Canned response works and updates audit timeline
     await store.addCanned(guild.id, 'greeting', 'Hello! How can our team help today?');
     const afterCanned = await manager.sendCannedReply({
       guild,
@@ -712,7 +681,7 @@ describe('RedFish Upgraded Ticket System', () => {
     assert.ok(channel.sentMessages.some((m) => m.content === 'Hello! How can our team help today?'));
     assert.ok(afterCanned.events.some((e) => e.type === 'canned'));
 
-    // 10. Blacklist blocks opening tickets with custom reason
+    // 9. Blacklist blocks opening tickets with custom reason
     await store.addBlacklist(guild.id, 'u_banned', 'Spamming tickets', admin.id);
     await assert.rejects(
       () =>
@@ -724,7 +693,7 @@ describe('RedFish Upgraded Ticket System', () => {
       /Spamming tickets/
     );
 
-    // 11. Inactivity auto-close closes stale tickets cleanly
+    // 10. Inactivity auto-close closes stale tickets cleanly
     await store.updateGuildConfig(guild.id, { autoCloseHours: 1, closeAction: 'lock' });
     await store.updateTicketRecord(guild.id, reopened.ticketId, {
       lastActivity: Date.now() - 2 * 3600 * 1000,

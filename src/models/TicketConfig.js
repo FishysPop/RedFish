@@ -80,29 +80,8 @@ const categorySchema = new Schema(
     questions: { type: [questionSchema], default: [] },
     maxOpenPerUser: { type: Number, default: null },
     autoCloseHours: { type: Number, default: null },
-    defaultPriority: {
-      type: String,
-      enum: ['low', 'normal', 'high', 'urgent'],
-      default: 'normal',
-    },
     pingStaff: { type: Boolean, default: true },
     enabled: { type: Boolean, default: true },
-  },
-  { _id: false }
-);
-
-const controlButtonSchema = new Schema(
-  {
-    enabled: { type: Boolean, default: true },
-    label: { type: String, default: '' },
-    emoji: { type: String, default: null },
-    style: {
-      type: String,
-      enum: ['primary', 'secondary', 'success', 'danger'],
-      default: 'secondary',
-    },
-    unclaimLabel: { type: String, default: null },
-    unclaimEmoji: { type: String, default: null },
   },
   { _id: false }
 );
@@ -154,7 +133,6 @@ const ticketConfigSchema = new Schema(
       allowOpenerClose: { type: Boolean, default: true },
       claimProtection: { type: Boolean, default: true },
       dmSummary: { type: Boolean, default: true },
-      feedbackEnabled: { type: Boolean, default: true },
       inlineUserSelect: { type: Boolean, default: false },
       controls: {
         type: Schema.Types.Mixed,

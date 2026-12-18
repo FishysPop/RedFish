@@ -50,7 +50,10 @@ module.exports = async (interaction) => {
   if (!interaction.inGuild()) return;
 
   if (!manager.isTicketAdmin(interaction.member)) {
-    return safeSetupError(interaction, 'Only server administrators (Manage Server / Administrator) can edit ticket settings.');
+    return safeSetupError(
+      interaction,
+      'Only server administrators (Manage Server / Administrator) can edit ticket settings.'
+    );
   }
 
   const guild = interaction.guild;
@@ -160,7 +163,7 @@ module.exports = async (interaction) => {
           textInput('name', 'Category Name', TextInputStyle.Short, { required: true, placeholder: 'e.g. Billing Support', maxLength: 80 }),
           textInput('description', 'Short Description (shown in dropdown)', TextInputStyle.Short, { placeholder: 'Questions about invoices or orders', maxLength: 100 }),
           textInput('naming', 'Channel Naming Format', TextInputStyle.Short, { value: 'ticket-{number}', placeholder: '{number}, {user}, {category}', maxLength: 64 }),
-          textInput('emoji', 'Emoji (optional)', TextInputStyle.Short, { placeholder: '💬 or <:name:id>', maxLength: 64 })
+          textInput('emoji', 'Emoji (optional)', TextInputStyle.Short, { placeholder: '<:name:id> or Unicode emoji', maxLength: 64 })
         );
         return interaction.showModal(modal);
       }
@@ -261,7 +264,7 @@ module.exports = async (interaction) => {
         if (!cat) return replyOrUpdate(interaction, await setup.buildCategoriesView(guild));
         const modal = new ModalBuilder()
           .setCustomId(`rtsetup:modal:cat_overrides:${cat.id}`)
-          .setTitle('Category Limits & Priority');
+          .setTitle('Category Limits & Auto-Close');
         modal.addComponents(
           textInput('max_open', 'Max Open Per User (blank = guild default)', TextInputStyle.Short, {
             value: cat.maxOpenPerUser != null ? String(cat.maxOpenPerUser) : '',
@@ -272,10 +275,6 @@ module.exports = async (interaction) => {
             value: cat.autoCloseHours != null ? String(cat.autoCloseHours) : '',
             placeholder: '0 = off, 1-720',
             maxLength: 5,
-          }),
-          textInput('priority', 'Default Priority (low / normal / high / urgent)', TextInputStyle.Short, {
-            value: cat.defaultPriority || 'normal',
-            maxLength: 16,
           })
         );
         return interaction.showModal(modal);
@@ -561,10 +560,6 @@ module.exports = async (interaction) => {
         await store.updateGuildConfig(guild.id, { dmSummary: !config.dmSummary });
         return replyOrUpdate(interaction, await setup.buildLimitsView(guild));
       }
-      if (action === 'feedback') {
-        await store.updateGuildConfig(guild.id, { feedbackEnabled: !config.feedbackEnabled });
-        return replyOrUpdate(interaction, await setup.buildLimitsView(guild));
-      }
     }
 
     // --- Modal Submissions ---
@@ -633,13 +628,11 @@ module.exports = async (interaction) => {
       if (action === 'cat_overrides') {
         const maxRaw = interaction.fields.getTextInputValue('max_open').trim();
         const autoRaw = interaction.fields.getTextInputValue('auto_close').trim();
-        const prioRaw = interaction.fields.getTextInputValue('priority').trim().toLowerCase();
 
         const maxOpenPerUser = maxRaw === '' ? null : Math.max(0, Math.min(25, parseInt(maxRaw, 10) || 0));
         const autoCloseHours = autoRaw === '' ? null : Math.max(0, Math.min(720, parseInt(autoRaw, 10) || 0));
-        const defaultPriority = ['low', 'normal', 'high', 'urgent'].includes(prioRaw) ? prioRaw : 'normal';
 
-        await store.updateCategory(guild.id, targetId, { maxOpenPerUser, autoCloseHours, defaultPriority });
+        await store.updateCategory(guild.id, targetId, { maxOpenPerUser, autoCloseHours });
         return replyOrUpdate(interaction, await setup.buildCategoryEditor(guild, targetId));
       }
 

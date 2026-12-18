@@ -31,46 +31,28 @@ const EVENT_BADGE = {
   user_added: { label: 'USER ADDED', cls: 'ev-blurple' },
   staff_added: { label: 'STAFF ADDED', cls: 'ev-blurple' },
   user_removed: { label: 'USER REMOVED', cls: 'ev-amber' },
-  priority: { label: 'PRIORITY', cls: 'ev-amber' },
-  renamed: { label: 'RENAMED', cls: 'ev-blurple' },
-  note: { label: 'INTERNAL NOTE', cls: 'ev-muted' },
   canned: { label: 'CANNED REPLY', cls: 'ev-blurple' },
   locked: { label: 'LOCKED', cls: 'ev-red' },
   closed: { label: 'CLOSED', cls: 'ev-red' },
   reopened: { label: 'REOPENED', cls: 'ev-green' },
-  feedback: { label: 'FEEDBACK', cls: 'ev-gold' },
 };
-
-function renderStars(rating) {
-  const n = Math.max(0, Math.min(5, Number(rating || 0)));
-  return '★'.repeat(n) + '☆'.repeat(5 - n);
-}
 
 /**
  * Generates a self-contained, zero-dependency Discord-styled HTML Ticket Summary & Audit Report.
  * Designed specifically to work WITHOUT MessageContent / ReadMessageHistory permissions:
  * relies exclusively on interaction-captured metadata, intake form Q&A, audit timeline,
- * participant records, CSAT feedback, and (for staff copies) internal notes.
+ * and participant records.
  */
-function generateTicketSummaryHtml(ticket, { guildName = 'Discord Server', guildIconUrl = null, includeStaffNotes = false } = {}) {
+function generateTicketSummaryHtml(ticket, { guildName = 'Discord Server', guildIconUrl = null } = {}) {
   const paddedNum = String(ticket.number || 0).padStart(4, '0');
   const status = String(ticket.status || 'open').toUpperCase();
   const statusCls =
     ticket.status === 'open' ? 'pill-green' : ticket.status === 'locked' ? 'pill-amber' : 'pill-red';
-  const priority = String(ticket.priority || 'normal').toUpperCase();
-  const prioCls =
-    ticket.priority === 'urgent'
-      ? 'pill-red'
-      : ticket.priority === 'high'
-      ? 'pill-amber'
-      : ticket.priority === 'low'
-      ? 'pill-green'
-      : 'pill-blurple';
 
   const durationMs =
-    ticket.closedAt && ticket.createdAt ? ticket.closedAt - ticket.createdAt : Date.now() - (ticket.createdAt || Date.now());
-  const firstRespMs =
-    ticket.firstResponseAt && ticket.createdAt ? ticket.firstResponseAt - ticket.createdAt : null;
+    ticket.closedAt && ticket.createdAt
+      ? ticket.closedAt - ticket.createdAt
+      : Date.now() - (ticket.createdAt || Date.now());
 
   const answersHtml = (ticket.answers || []).length
     ? ticket.answers
@@ -84,14 +66,14 @@ function generateTicketSummaryHtml(ticket, { guildName = 'Discord Server', guild
         .join('')
     : '<p class="muted">No intake form questions were submitted for this ticket.</p>';
 
-  const filteredEvents = (ticket.events || []).filter(
-    (ev) => includeStaffNotes || ev.type !== 'note'
-  );
-
-  const eventsHtml = filteredEvents.length
-    ? filteredEvents
+  const events = Array.isArray(ticket.events) ? ticket.events : [];
+  const eventsHtml = events.length
+    ? events
         .map((ev) => {
-          const badge = EVENT_BADGE[ev.type] || { label: String(ev.type || 'EVENT').toUpperCase(), cls: 'ev-muted' };
+          const badge = EVENT_BADGE[ev.type] || {
+            label: String(ev.type || 'EVENT').toUpperCase(),
+            cls: 'ev-muted',
+          };
           const iso = new Date(ev.at || Date.now()).toISOString();
           const searchBlob = `${badge.label} ${ev.actorName || ''} ${ev.detail || ''}`.toLowerCase();
           return `
@@ -106,39 +88,6 @@ function generateTicketSummaryHtml(ticket, { guildName = 'Discord Server', guild
         })
         .join('')
     : '<p class="muted">No timeline events recorded.</p>';
-
-  const notesSectionHtml = includeStaffNotes
-    ? `
-      <section class="panel-section">
-        <h2>Staff Internal Notes (${(ticket.notes || []).length})</h2>
-        ${
-          (ticket.notes || []).length
-            ? ticket.notes
-                .map((n) => {
-                  const iso = new Date(n.at || Date.now()).toISOString();
-                  return `
-                  <div class="note-card" data-search="${escapeHtml(`${n.authorName} ${n.text}`).toLowerCase()}">
-                    <div class="note-head">
-                      <span class="actor">${escapeHtml(n.authorName)}</span>
-                      <time class="ts" datetime="${escapeHtml(iso)}">${escapeHtml(iso)}</time>
-                    </div>
-                    <div class="note-body">${escapeHtml(n.text).replace(/\n/g, '<br>')}</div>
-                  </div>`;
-                })
-                .join('')
-            : '<p class="muted">No internal notes were added to this ticket.</p>'
-        }
-      </section>`
-    : '';
-
-  const feedbackHtml = ticket.feedback
-    ? `
-      <div class="meta-block">
-        <div class="meta-label">Customer Feedback</div>
-        <div class="stars">${escapeHtml(renderStars(ticket.feedback.rating))} (${escapeHtml(ticket.feedback.rating)}/5)</div>
-        ${ticket.feedback.comment ? `<div class="feedback-comment">"${escapeHtml(ticket.feedback.comment)}"</div>` : ''}
-      </div>`
-    : '';
 
   const participants = Array.isArray(ticket.participants) ? ticket.participants : [];
   const staffIds = Array.isArray(ticket.staffIds) ? ticket.staffIds : [];
@@ -219,7 +168,6 @@ function generateTicketSummaryHtml(ticket, { guildName = 'Discord Server', guild
   .pill-green { background: var(--green); }
   .pill-amber { background: var(--amber); color: #111; }
   .pill-red { background: var(--red); }
-  .pill-blurple { background: var(--blurple); }
   .meta-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
   .meta-block {
     background: var(--bg-card); border: 1px solid var(--border);
@@ -227,14 +175,7 @@ function generateTicketSummaryHtml(ticket, { guildName = 'Discord Server', guild
   }
   .meta-label { font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 700; margin-bottom: 4px; }
   .meta-val { font-size: 13px; word-break: break-word; }
-  .stars { color: #ffc000; font-size: 15px; font-weight: 700; }
-  .feedback-comment { margin-top: 6px; font-size: 13px; color: var(--text-muted); font-style: italic; }
-  .main {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   .topbar {
     position: sticky; top: 0; z-index: 10;
     background: var(--bg-side); border-bottom: 1px solid var(--border);
@@ -262,19 +203,18 @@ function generateTicketSummaryHtml(ticket, { guildName = 'Discord Server', guild
     margin: 0 0 14px 0; font-size: 14px; text-transform: uppercase;
     letter-spacing: 0.05em; color: var(--text-muted);
   }
-  .qa-card, .note-card, .timeline-item {
+  .qa-card, .timeline-item {
     background: var(--bg-card); border: 1px solid var(--border);
     border-radius: 10px; padding: 12px 14px; margin-bottom: 10px;
   }
   .qa-q { font-size: 12px; font-weight: 700; color: var(--accent); margin-bottom: 6px; }
-  .qa-a, .timeline-body, .note-body { font-size: 14px; line-height: 1.5; }
-  .timeline-head, .note-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
+  .qa-a, .timeline-body { font-size: 14px; line-height: 1.5; }
+  .timeline-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
   .ev-badge { font-size: 10px; font-weight: 800; padding: 3px 8px; border-radius: 6px; color: #fff; }
   .ev-green { background: var(--green); }
   .ev-blurple { background: var(--blurple); }
   .ev-amber { background: var(--amber); color: #111; }
   .ev-red { background: var(--red); }
-  .ev-gold { background: #e66229; }
   .ev-muted { background: #4e5058; }
   .actor { font-weight: 700; font-size: 13px; }
   .ts { font-size: 12px; color: var(--text-muted); margin-left: auto; }
@@ -302,7 +242,6 @@ function generateTicketSummaryHtml(ticket, { guildName = 'Discord Server', guild
     </div>
     <div class="pill-row">
       <span class="pill ${statusCls}">${escapeHtml(status)}</span>
-      <span class="pill ${prioCls}">PRIORITY: ${escapeHtml(priority)}</span>
     </div>
     <div class="meta-grid">
       <div class="meta-block">
@@ -332,8 +271,8 @@ function generateTicketSummaryHtml(ticket, { guildName = 'Discord Server', guild
           : ''
       }
       <div class="meta-block">
-        <div class="meta-label">Timing</div>
-        <div class="meta-val">First Response: ${escapeHtml(firstRespMs != null ? formatDuration(firstRespMs) : 'N/A')} • Duration: ${escapeHtml(formatDuration(durationMs))}</div>
+        <div class="meta-label">Duration</div>
+        <div class="meta-val">${escapeHtml(formatDuration(durationMs))}</div>
       </div>
       ${
         ticket.closeReason
@@ -341,10 +280,9 @@ function generateTicketSummaryHtml(ticket, { guildName = 'Discord Server', guild
           : ''
       }
       <div class="meta-block">
-        <div class="meta-label">Participants & Ad-Hoc Staff</div>
+        <div class="meta-label">Participants &amp; Ad-Hoc Staff</div>
         <div class="meta-val">Users: ${participants.length} • Ad-hoc Staff: ${staffIds.length}</div>
       </div>
-      ${feedbackHtml}
     </div>
   </aside>
   <main class="main">
@@ -361,14 +299,13 @@ function generateTicketSummaryHtml(ticket, { guildName = 'Discord Server', guild
         <h2>Intake Form Responses</h2>
         ${answersHtml}
       </section>
-      ${notesSectionHtml}
       <section class="panel-section">
-        <h2>Activity & Audit Timeline (${filteredEvents.length})</h2>
+        <h2>Activity &amp; Audit Timeline (${events.length})</h2>
         ${eventsHtml}
       </section>
       <div class="footer-note">
         Generated by RedFish Tickets on <time class="ts-inline" datetime="${escapeHtml(exportedIso)}">${escapeHtml(exportedIso)}</time>.
-        Interaction-based Ticket Summary &amp; Audit Report (${includeStaffNotes ? 'Staff Copy' : 'Member Copy'} — no message content permission required).
+        Interaction-based Ticket Summary &amp; Audit Report (no message content permission required).
       </div>
     </div>
   </main>
@@ -403,9 +340,8 @@ function generateTicketSummaryHtml(ticket, { guildName = 'Discord Server', guild
 function createSummaryAttachment(ticket, options = {}) {
   const html = generateTicketSummaryHtml(ticket, options);
   const padded = String(ticket.number || 0).padStart(4, '0');
-  const suffix = options.includeStaffNotes ? 'staff' : 'summary';
   return new AttachmentBuilder(Buffer.from(html, 'utf8'), {
-    name: `ticket-${padded}-${suffix}.html`,
+    name: `ticket-${padded}-summary.html`,
   });
 }
 

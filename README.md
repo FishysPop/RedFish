@@ -15,7 +15,7 @@ RedFish is a Discord bot built with Node.js and Discord.js, designed to handle h
 - **Music Playback**: Stream tracks, playlists, and live radio from YouTube, Spotify, SoundCloud, Deezer, Tidal, and direct streams via Lavalink.
 - **Auto Rooms**: Dynamic temporary voice channel creation on user join.
 - **Giveaways**: System for hosting, managing, rerolling, and ending community giveaways.
-- **Ticket System**: 1-command `/ticket quick-setup` plus a full interactive `/ticket setup` dashboard with multi-panel support (buttons & dropdowns), custom intake forms, live embed studio, customizable in-ticket controls, claiming, priority, internal notes, canned replies, auto-close, CSAT feedback, analytics, and interaction-based HTML ticket summaries (no Message Content intent required).
+- **Ticket System**: 1-command `/ticket quick-setup` plus a full interactive `/ticket setup` dashboard with multi-panel support (buttons & dropdowns), custom intake forms, live embed studio, customizable in-ticket controls, claiming, canned replies, blacklist, auto-close, archive search, and interaction-based HTML ticket summaries (no Message Content intent required).
 - **Moderation**: Commands for moderation workflows including ban, kick, and timeout management.
 - **Auto Role & Leveling**: Automatic role assignment on join and activity tracking.
 

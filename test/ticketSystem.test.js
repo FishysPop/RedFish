@@ -530,9 +530,11 @@ describe('RedFish Upgraded Ticket System', () => {
     for (const key of [
       'ticket', 'settings', 'generalSupport', 'serverSupport', 'reportIssue',
       'claim', 'unclaim', 'addUser', 'addStaff', 'removeUser',
-      'summary', 'close', 'reopen', 'delete', 'statusOpen', 'statusClosed',
+      'summary', 'close', 'reopen', 'delete', 'statusOpen', 'statusLocked', 'statusClosed',
     ]) {
       assert.ok(typeof emojis[key] === 'string' && emojis[key].length > 0, `Missing emoji key ${key}`);
+      const parsed = panels.parseEmoji(emojis[key]);
+      assert.ok(parsed && typeof parsed === 'object' && parsed.id && parsed.name, `Custom emoji ${key} failed parseEmoji`);
     }
   });
 

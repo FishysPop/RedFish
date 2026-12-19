@@ -573,7 +573,7 @@ describe('RedFish Upgraded Ticket System', () => {
     assert.ok(html.includes('RedFish Ticket Transcript'));
   });
 
-  test('streamlined controls include transcript (not summary) and all 16 new Fill emojis parse cleanly', () => {
+  test('streamlined controls include transcript (not summary) and all 16 new Fill emojis parse cleanly', async () => {
     assert.deepEqual(store.CONTROL_KEYS, ['claim', 'addUser', 'addStaff', 'removeUser', 'transcript', 'close']);
     const emojis = require('../src/utils/ticketEmojis');
     for (const key of [
@@ -585,6 +585,32 @@ describe('RedFish Upgraded Ticket System', () => {
       const parsed = panels.parseEmoji(emojis[key]);
       assert.ok(parsed && typeof parsed === 'object' && parsed.id && parsed.name, `Custom emoji ${key} failed parseEmoji`);
     }
+
+    // Verify stale deleted Duotone IDs stored in MongoDB auto-heal to the new Fill emojis
+    configModel.rows.push({
+      guildId: 'stale_emoji_guild',
+      enabled: true,
+      ticketCounter: 5,
+      config: {
+        controls: {
+          claim: { enabled: true, label: 'Claim', emoji: '<:handwavingduotone128:1583634907526332507>', style: 'success' },
+          addUser: { enabled: true, label: 'Add User', emoji: '<:userplusduotone128:1583634815553380513>', style: 'secondary' },
+          close: { enabled: true, label: 'Close', emoji: '<:lockduotone128:1583634756753428530>', style: 'danger' },
+        },
+      },
+      categories: [
+        { id: 'c1', name: 'General', emoji: '<:rf_general:1583634194322685962>', enabled: true },
+      ],
+      panels: [
+        { id: 'p1', name: 'Support', embed: { description: '# <:rf_ticket:1583634065930723408> Support' } },
+      ],
+    });
+    const healed = await store.getGuildDoc('stale_emoji_guild');
+    assert.equal(healed.config.controls.claim.emoji, emojis.claim);
+    assert.equal(healed.config.controls.addUser.emoji, emojis.addUser);
+    assert.equal(healed.config.controls.close.emoji, emojis.close);
+    assert.equal(healed.categories[0].emoji, emojis.generalSupport);
+    assert.ok(healed.panels[0].embed.description.includes(emojis.ticket));
   });
 
   test('WITHOUT read perms / MessageContent intent: hides Transcript button and makes ZERO messages.fetch calls', async () => {

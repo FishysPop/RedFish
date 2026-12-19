@@ -33,7 +33,7 @@ const COLORS = {
 };
 
 function applyEmoji(button, rawEmoji) {
-  const parsed = parseEmoji(rawEmoji);
+  const parsed = parseEmoji(EMOJIS.replaceDeprecatedEmoji(rawEmoji));
   if (parsed) {
     try {
       button.setEmoji(parsed);
@@ -42,6 +42,48 @@ function applyEmoji(button, rawEmoji) {
     }
   }
   return button;
+}
+
+function isInvalidEmojiError(err) {
+  const text = `${err?.message || ''} ${JSON.stringify(err?.rawError || '')}`;
+  return text.includes('COMPONENT_INVALID_EMOJI') || text.includes('Invalid emoji');
+}
+
+function stripComponentEmojis(components) {
+  if (!Array.isArray(components)) return components;
+  return components.map((row) => {
+    const json = typeof row.toJSON === 'function' ? row.toJSON() : { ...row };
+    if (Array.isArray(json.components)) {
+      json.components = json.components.map((comp) => {
+        const next = { ...comp };
+        delete next.emoji;
+        if (Array.isArray(next.options)) {
+          next.options = next.options.map((opt) => {
+            const cleanOpt = { ...opt };
+            delete cleanOpt.emoji;
+            return cleanOpt;
+          });
+        }
+        return next;
+      });
+    }
+    return json;
+  });
+}
+
+async function sendWithEmojiFallback(sendFn, payload) {
+  try {
+    return await sendFn(payload);
+  } catch (err) {
+    if (payload?.components && isInvalidEmojiError(err)) {
+      console.warn('[TicketManager] Discord rejected a component emoji (COMPONENT_INVALID_EMOJI); retrying without component emojis.');
+      return await sendFn({
+        ...payload,
+        components: stripComponentEmojis(payload.components),
+      });
+    }
+    throw err;
+  }
 }
 
 // --- Permissions ---
@@ -111,14 +153,17 @@ async function publishPanel(guild, panelIdOrName, targetChannel) {
   // If already published in the same channel, edit in-place directly via PATCH (no GET fetch)
   if (panel.channelId === targetChannel.id && panel.messageId) {
     try {
-      const edited = await targetChannel.messages.edit(panel.messageId, payload);
+      const edited = await sendWithEmojiFallback(
+        (p) => targetChannel.messages.edit(panel.messageId, p),
+        payload
+      );
       return { panel, message: edited, updated: true };
     } catch {
       // Message was deleted or inaccessible — publish fresh below
     }
   }
 
-  const sent = await targetChannel.send(payload);
+  const sent = await sendWithEmojiFallback((p) => targetChannel.send(p), payload);
   const updatedPanel = await store.updatePanel(guild.id, panel.id, {
     channelId: targetChannel.id,
     messageId: sent.id,
@@ -134,7 +179,7 @@ async function refreshPanel(guild, panelIdOrName) {
     if (!channel || !channel.isTextBased()) return false;
     const categories = await store.listCategories(guild.id);
     const payload = buildPanelPayload(panel, categories);
-    await channel.messages.edit(panel.messageId, payload);
+    await sendWithEmojiFallback((p) => channel.messages.edit(panel.messageId, p), payload);
     return true;
   } catch {
     return false;
@@ -420,10 +465,10 @@ async function updateWelcomeMessage(channel, ticket, config, category = null) {
     const embed = buildWelcomeEmbed(ticket, category);
     const allowTranscript = canGenerateTranscript(channel.guild, channel);
     const components = buildTicketControlRows(ticket, config, { allowTranscript });
-    await channel.messages.edit(ticket.welcomeMessageId, {
-      embeds: [embed],
-      components,
-    });
+    await sendWithEmojiFallback(
+      (p) => channel.messages.edit(ticket.welcomeMessageId, p),
+      { embeds: [embed], components }
+    );
     return true;
   } catch {
     return false;
@@ -583,7 +628,7 @@ async function openTicket({
   const allowTranscript = canGenerateTranscript(guild, channel);
   const controlRows = buildTicketControlRows(ticket, config, { allowTranscript });
 
-  const welcomeMsg = await channel.send({
+  const welcomeMsg = await sendWithEmojiFallback((p) => channel.send(p), {
     content: mentionParts.join(' '),
     embeds: [welcomeEmbed],
     components: controlRows,
@@ -1014,9 +1059,10 @@ async function closeTicket({
         .setStyle(ButtonStyle.Danger),
       EMOJIS.delete
     );
-    await channel
-      .send({ embeds: [lockEmbed], components: [new ActionRowBuilder().addComponents(reopenBtn, deleteBtn)] })
-      .catch(() => {});
+    await sendWithEmojiFallback((p) => channel.send(p), {
+      embeds: [lockEmbed],
+      components: [new ActionRowBuilder().addComponents(reopenBtn, deleteBtn)],
+    }).catch(() => {});
   }
 
   return updated;

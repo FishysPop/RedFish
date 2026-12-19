@@ -168,7 +168,10 @@ function normalizeControls(raw) {
   if (!raw || typeof raw !== 'object') return normalized;
   for (const key of CONTROL_KEYS) {
     if (raw[key] && typeof raw[key] === 'object') {
-      normalized[key] = { ...normalized[key], ...raw[key] };
+      const merged = { ...normalized[key], ...raw[key] };
+      if (merged.emoji) merged.emoji = EMOJIS.replaceDeprecatedEmoji(merged.emoji);
+      if (merged.unclaimEmoji) merged.unclaimEmoji = EMOJIS.replaceDeprecatedEmoji(merged.unclaimEmoji);
+      normalized[key] = merged;
     }
   }
   return normalized;
@@ -197,8 +200,24 @@ function toPlainGuildDoc(doc) {
   if (!doc) return null;
   const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
   obj.config = normalizeConfigObject(obj.config);
-  obj.panels = Array.isArray(obj.panels) ? obj.panels : [];
-  obj.categories = Array.isArray(obj.categories) ? obj.categories : [];
+  obj.panels = Array.isArray(obj.panels)
+    ? obj.panels.map((p) => ({
+        ...p,
+        embed: p.embed
+          ? {
+              ...p.embed,
+              description: EMOJIS.replaceDeprecatedEmoji(p.embed.description),
+              title: EMOJIS.replaceDeprecatedEmoji(p.embed.title),
+            }
+          : p.embed,
+      }))
+    : [];
+  obj.categories = Array.isArray(obj.categories)
+    ? obj.categories.map((c) => ({
+        ...c,
+        emoji: EMOJIS.replaceDeprecatedEmoji(c.emoji),
+      }))
+    : [];
   obj.canned = Array.isArray(obj.canned) ? obj.canned : [];
   obj.blacklist = Array.isArray(obj.blacklist) ? obj.blacklist : [];
   obj.ticketCounter = Number(obj.ticketCounter || 0);

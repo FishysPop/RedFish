@@ -14,7 +14,7 @@ const manager = require('../../utils/ticketManager');
 const setup = require('../../utils/ticketSetupPanel');
 const EMOJIS = require('../../utils/ticketEmojis');
 const { buildIntakeModal } = require('../../utils/ticketPanels');
-const { createSummaryAttachment } = require('../../utils/ticketSummary');
+const { canGenerateTranscript, createTranscriptAttachment } = require('../../utils/ticketTranscript');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -142,25 +142,18 @@ module.exports = {
     )
     .addSubcommand((sub) =>
       sub
-        .setName('summary')
-        .setDescription('Export an interactive HTML Ticket Summary & Audit Report')
+        .setName('transcript')
+        .setDescription('Export an HTML transcript of this ticket (requires read permissions)')
     )
     .addSubcommand((sub) =>
       sub
         .setName('archive')
-        .setDescription('(Staff) Search archived tickets or download a ticket summary')
-        .addStringOption((opt) =>
-          opt
-            .setName('ticket')
-            .setDescription('Ticket number or ID (e.g. 0004)')
-            .setAutocomplete(true)
-            .setRequired(false)
-        )
+        .setDescription('(Staff) Search closed ticket history')
         .addUserOption((opt) =>
           opt.setName('user').setDescription('Filter by ticket opener').setRequired(false)
         )
         .addStringOption((opt) =>
-          opt.setName('query').setDescription('Search keyword').setRequired(false)
+          opt.setName('query').setDescription('Search by number, user, category, or reason').setRequired(false)
         )
     )
     .addSubcommand((sub) =>
@@ -438,26 +431,12 @@ module.exports = {
           return interaction.editReply({ content: '❌ Only ticket staff can search ticket archives.' });
         }
 
-        const ticketQuery = interaction.options.getString('ticket');
-        if (ticketQuery) {
-          const record = await store.getTicketByNumberOrId(guild.id, ticketQuery);
-          if (!record) return interaction.editReply({ content: `❌ Ticket "${ticketQuery}" not found.` });
-          const attachment = createSummaryAttachment(record, {
-            guildName: guild.name,
-            guildIconUrl: guild.iconURL({ extension: 'png', size: 128 }),
-          });
-          return interaction.editReply({
-            content: `${EMOJIS.summary} Summary for Ticket **#${String(record.number).padStart(4, '0')}** (${record.categoryName}):`,
-            files: [attachment],
-          });
-        }
-
         const filterUser = interaction.options.getUser('user');
         const query = interaction.options.getString('query');
         const matches = await store.searchArchivedTickets(guild.id, {
           userId: filterUser?.id || null,
           query,
-          limit: 10,
+          limit: 15,
         });
 
         if (!matches.length) {
@@ -477,24 +456,7 @@ module.exports = {
           .setTitle(`TICKET ARCHIVE (${matches.length} RESULT${matches.length === 1 ? '' : 'S'})`)
           .setDescription(lines.join('\n'));
 
-        const rows = [];
-        for (let i = 0; i < matches.length && rows.length < 2; i += 5) {
-          const row = new ActionRowBuilder();
-          for (const t of matches.slice(i, i + 5)) {
-            row.addComponents(
-              manager.applyEmoji(
-                new ButtonBuilder()
-                  .setCustomId(`rticket:archive_dl:${t.ticketId}`)
-                  .setLabel(`#${String(t.number).padStart(4, '0')}`)
-                  .setStyle(ButtonStyle.Secondary),
-                EMOJIS.summary
-              )
-            );
-          }
-          rows.push(row);
-        }
-
-        return interaction.editReply({ embeds: [embed], components: rows });
+        return interaction.editReply({ embeds: [embed] });
       }
 
       // --- IN-TICKET COMMANDS ---
@@ -627,18 +589,24 @@ module.exports = {
         return interaction.editReply({ content: `✅ Sent canned response **${cannedName}**.` });
       }
 
-      if (sub === 'summary') {
+      if (sub === 'transcript') {
         const isStaff = manager.canManageTicket(interaction.member, ticket, config, category);
         if (!isStaff && ticket.openerId !== interaction.user.id) {
-          return interaction.editReply({ content: '❌ You do not have permission to export this summary.' });
+          return interaction.editReply({ content: '❌ You do not have permission to export this transcript.' });
         }
-        const attachment = createSummaryAttachment(ticket, {
-          guildName: guild.name,
-          guildIconUrl: guild.iconURL({ extension: 'png', size: 128 }),
-        });
+        if (!canGenerateTranscript(guild, interaction.channel)) {
+          return interaction.editReply({
+            content:
+              '❌ Transcripts are unavailable because the bot does not have **Read Message History** permission and the **Message Content** intent enabled.',
+          });
+        }
+        const result = await createTranscriptAttachment(ticket, interaction.channel, guild);
+        if (!result) {
+          return interaction.editReply({ content: '❌ Could not generate transcript.' });
+        }
         return interaction.editReply({
-          content: `${EMOJIS.summary} Interactive HTML Summary for Ticket **#${String(ticket.number).padStart(4, '0')}**:`,
-          files: [attachment],
+          content: `${EMOJIS.transcript} HTML Transcript for Ticket **#${String(ticket.number).padStart(4, '0')}** (${result.messageCount} messages):`,
+          files: [result.attachment],
         });
       }
 

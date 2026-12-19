@@ -101,7 +101,7 @@ module.exports = async (interaction) => {
     if (interaction.isButton() && section === 'chan') {
       if (action === 'clear_open') await store.updateGuildConfig(guild.id, { defaultCategoryChannelId: null });
       if (action === 'clear_closed') await store.updateGuildConfig(guild.id, { closedCategoryChannelId: null });
-      if (action === 'clear_summary') await store.updateGuildConfig(guild.id, { summaryChannelId: null });
+      if (action === 'clear_transcript') await store.updateGuildConfig(guild.id, { transcriptChannelId: null });
       if (action === 'clear_logs') await store.updateGuildConfig(guild.id, { logChannelId: null });
       return replyOrUpdate(interaction, await setup.buildChannelsView(guild));
     }
@@ -116,8 +116,8 @@ module.exports = async (interaction) => {
         await store.updateGuildConfig(guild.id, { closedCategoryChannelId: picked });
         return replyOrUpdate(interaction, await setup.buildChannelsView(guild));
       }
-      if (action === 'summary_chan') {
-        await store.updateGuildConfig(guild.id, { summaryChannelId: picked });
+      if (action === 'transcript_chan') {
+        await store.updateGuildConfig(guild.id, { transcriptChannelId: picked });
         return replyOrUpdate(interaction, await setup.buildChannelsView(guild));
       }
       if (action === 'log_chan') {
@@ -556,8 +556,8 @@ module.exports = async (interaction) => {
         await store.updateGuildConfig(guild.id, { claimProtection: !config.claimProtection });
         return replyOrUpdate(interaction, await setup.buildLimitsView(guild));
       }
-      if (action === 'dm_summary') {
-        await store.updateGuildConfig(guild.id, { dmSummary: !config.dmSummary });
+      if (action === 'dm_transcript') {
+        await store.updateGuildConfig(guild.id, { dmTranscript: !config.dmTranscript });
         return replyOrUpdate(interaction, await setup.buildLimitsView(guild));
       }
     }

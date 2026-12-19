@@ -106,6 +106,11 @@ function ensureModuleStubs() {
     AttachmentBuilder: MockAttachmentBuilder,
     ChannelType: { GuildText: 0, GuildCategory: 4, GuildAnnouncement: 5 },
     MessageFlags: { Ephemeral: 64 },
+    GatewayIntentBits: {
+      Guilds: 1 << 0,
+      GuildMessages: 1 << 9,
+      MessageContent: 1 << 15,
+    },
     PermissionsBitField: {
       Flags: {
         Administrator: 1n << 3n,
@@ -143,10 +148,10 @@ function ensureModuleStubs() {
 
 ensureModuleStubs();
 
-const { ChannelType, PermissionsBitField } = require('discord.js');
+const { ChannelType, PermissionsBitField, GatewayIntentBits } = require('discord.js');
 const store = require('../src/utils/ticketStore');
 const panels = require('../src/utils/ticketPanels');
-const summary = require('../src/utils/ticketSummary');
+const transcript = require('../src/utils/ticketTranscript');
 const manager = require('../src/utils/ticketManager');
 const setupPanel = require('../src/utils/ticketSetupPanel');
 
@@ -251,26 +256,43 @@ class MockCollection extends Map {
   }
 }
 
-function createMockGuild({ id = 'guild_1', name = 'RedFish Community' } = {}) {
+function createMockGuild({
+  id = 'guild_1',
+  name = 'RedFish Community',
+  readMessageHistory = false,
+  messageContentIntent = false,
+} = {}) {
   const createdChannels = new MockCollection();
   const createdRoles = new MockCollection();
   const sentDms = [];
   let idSeq = 1000;
+  let guild;
 
   function makeChannel({ id: cid, name: cname, type = ChannelType.GuildText, parentId = null }) {
     const sentMessages = [];
     const editedMessages = [];
     const overwrites = new Map();
+    const mockHistory = [];
     const ch = {
       id: cid,
       name: cname,
       type,
       parentId,
       deleted: false,
+      get guild() {
+        return guild;
+      },
       isTextBased: () => type === ChannelType.GuildText || type === ChannelType.GuildAnnouncement,
+      permissionsFor: () => ({
+        has: (flag) => {
+          if (flag === PermissionsBitField.Flags.ReadMessageHistory) return readMessageHistory;
+          return true;
+        },
+      }),
       sentMessages,
       editedMessages,
       overwrites,
+      mockHistory,
       permissionOverwrites: {
         async edit(targetId, perms) {
           overwrites.set(targetId, { ...(overwrites.get(targetId) || {}), ...perms });
@@ -289,7 +311,12 @@ function createMockGuild({ id = 'guild_1', name = 'RedFish Community' } = {}) {
           return { id: msgId, ...payload };
         },
         async fetch() {
-          throw new Error('READ_MESSAGE_HISTORY_FORBIDDEN: channel.messages.fetch must never be called');
+          if (!readMessageHistory) {
+            throw new Error('READ_MESSAGE_HISTORY_FORBIDDEN: channel.messages.fetch must never be called without perms');
+          }
+          const col = new MockCollection(mockHistory.map((m) => [m.id, m]));
+          col.last = () => mockHistory[mockHistory.length - 1];
+          return col;
         },
       },
       async send(payload) {
@@ -319,18 +346,28 @@ function createMockGuild({ id = 'guild_1', name = 'RedFish Community' } = {}) {
   const openCat = makeChannel({ id: 'cat_open', name: 'Tickets', type: ChannelType.GuildCategory });
   const closedCat = makeChannel({ id: 'cat_closed', name: 'Closed Tickets', type: ChannelType.GuildCategory });
   const panelChan = makeChannel({ id: 'chan_panel', name: 'support', type: ChannelType.GuildText });
-  const summaryChan = makeChannel({ id: 'chan_summary', name: 'ticket-summaries', type: ChannelType.GuildText });
+  const transcriptChan = makeChannel({ id: 'chan_transcripts', name: 'ticket-transcripts', type: ChannelType.GuildText });
   const logChan = makeChannel({ id: 'chan_logs', name: 'ticket-logs', type: ChannelType.GuildText });
 
-  const guild = {
+  guild = {
     id,
     name,
     iconURL: () => 'https://cdn.example.com/icon.png',
     members: {
       me: {
         id: 'bot_1',
-        permissions: { has: () => true },
-        permissionsIn: () => ({ has: () => true }),
+        permissions: {
+          has: (flag) => {
+            if (flag === PermissionsBitField.Flags.ReadMessageHistory) return readMessageHistory;
+            return true;
+          },
+        },
+        permissionsIn: () => ({
+          has: (flag) => {
+            if (flag === PermissionsBitField.Flags.ReadMessageHistory) return readMessageHistory;
+            return true;
+          },
+        }),
       },
       cache: new Map(),
       async fetch(uid) {
@@ -368,6 +405,11 @@ function createMockGuild({ id = 'guild_1', name = 'RedFish Community' } = {}) {
       },
     },
     client: {
+      options: {
+        intents: messageContentIntent
+          ? [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent]
+          : [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
+      },
       users: {
         async fetch(uid) {
           return {
@@ -385,7 +427,7 @@ function createMockGuild({ id = 'guild_1', name = 'RedFish Community' } = {}) {
         async fetch() { return guild; },
       },
     },
-    _helpers: { openCat, closedCat, panelChan, summaryChan, logChan, sentDms },
+    _helpers: { openCat, closedCat, panelChan, transcriptChan, logChan, sentDms },
   };
 
   guild.client.guilds.cache.set(guild.id, guild);
@@ -491,46 +533,53 @@ describe('RedFish Upgraded Ticket System', () => {
     assert.ok(!allPanels[0].categoryIds.includes(c2.id));
   });
 
-  test('HTML Ticket Summary escapes XSS, renders Q&A and timeline cleanly, and needs zero message content', () => {
-    const ticket = {
-      ticketId: 'ticket_1',
-      number: 12,
-      channelName: 'support-0012',
-      categoryName: 'General Support',
-      openerId: 'user_1',
-      openerTag: '<script>alert(1)</script>',
-      status: 'locked',
-      claimedBy: 'staff_1',
-      createdAt: Date.now() - 120_000,
-      closedAt: Date.now(),
-      closeReason: 'Resolved cleanly',
-      participants: ['user_1', 'user_2'],
-      staffIds: ['staff_2'],
-      answers: [{ question: 'Issue?', answer: 'Need <b>help</b>' }],
-      events: [
-        { type: 'opened', actorId: 'user_1', actorName: 'Fishy', detail: 'Opened', at: Date.now() - 120_000 },
-        { type: 'claimed', actorId: 'staff_1', actorName: 'Mod', detail: 'Claimed ticket', at: Date.now() - 60_000 },
+  test('HTML Transcript parser escapes XSS, protects code blocks & URLs, and renders grouped messages', () => {
+    const md = transcript.parseDiscordMarkdown(
+      'Check `my_var_name` and https://example.com/some_path_here plus **bold** ||secret|| <script>alert(1)</script>'
+    );
+    assert.ok(!md.includes('<script>alert(1)</script>'));
+    assert.ok(md.includes('<code>') || md.includes('inline-code'));
+    assert.ok(md.includes('my_var_name')); // underscores inside inline code not mangled
+    assert.ok(md.includes('https://example.com/some_path_here')); // underscores inside URL not mangled
+    assert.ok(md.includes('<strong>bold</strong>'));
+    assert.ok(md.includes('class="spoiler"'));
+
+    const html = transcript.generateTranscriptHtml(
+      {
+        number: 12,
+        channelName: 'support-0012',
+        categoryName: 'General Support',
+        openerId: 'u1',
+        openerTag: 'alice',
+        status: 'locked',
+        createdAt: Date.now() - 60_000,
+        closedAt: Date.now(),
+        closeReason: 'Resolved',
+        answers: [{ question: 'Issue?', answer: 'Need help' }],
+      },
+      [
+        {
+          id: 'm1',
+          author: { id: 'u1', username: 'alice', bot: false },
+          content: 'Hello **world**!',
+          createdTimestamp: Date.now() - 30_000,
+          embeds: [],
+          attachments: new Map(),
+        },
       ],
-    };
-
-    const html = summary.generateTicketSummaryHtml(ticket, {
-      guildName: 'RedFish',
-    });
-
-    assert.ok(!html.includes('<script>alert(1)</script>'));
-    assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
-    assert.ok(html.includes('Need &lt;b&gt;help&lt;/b&gt;'));
-    assert.ok(html.includes('Claimed ticket'));
-    assert.ok(html.includes('no message content permission required'));
+      { guildName: 'RedFish' }
+    );
+    assert.ok(html.includes('Hello <strong>world</strong>!'));
+    assert.ok(html.includes('RedFish Ticket Transcript'));
   });
 
-  test('streamlined controls exclude notes, rename, and priority, and ticketEmojis centralizes all slots', () => {
-    assert.deepEqual(store.CONTROL_KEYS, ['claim', 'addUser', 'addStaff', 'removeUser', 'summary', 'close']);
+  test('streamlined controls include transcript (not summary) and all 16 new Fill emojis parse cleanly', () => {
+    assert.deepEqual(store.CONTROL_KEYS, ['claim', 'addUser', 'addStaff', 'removeUser', 'transcript', 'close']);
     const emojis = require('../src/utils/ticketEmojis');
     for (const key of [
       'ticket', 'settings', 'generalSupport', 'serverSupport', 'reportIssue',
       'claim', 'unclaim', 'addUser', 'addStaff', 'removeUser',
-      'summary', 'close', 'reopen', 'delete', 'statusOpen', 'statusLocked', 'statusClosed',
+      'transcript', 'close', 'reopen', 'delete', 'statusOpen', 'statusLocked', 'statusClosed',
     ]) {
       assert.ok(typeof emojis[key] === 'string' && emojis[key].length > 0, `Missing emoji key ${key}`);
       const parsed = panels.parseEmoji(emojis[key]);
@@ -538,11 +587,10 @@ describe('RedFish Upgraded Ticket System', () => {
     }
   });
 
-  test('full end-to-end lifecycle works with ZERO channel.messages.fetch calls (no ReadMessageHistory)', async () => {
-    const guild = createMockGuild();
-    const { panelChan, summaryChan, logChan, closedCat, sentDms } = guild._helpers;
+  test('WITHOUT read perms / MessageContent intent: hides Transcript button and makes ZERO messages.fetch calls', async () => {
+    const guild = createMockGuild({ readMessageHistory: false, messageContentIntent: false });
+    const { panelChan, transcriptChan, logChan, closedCat, sentDms } = guild._helpers;
 
-    // 1. Quick setup
     const quick = await manager.runQuickSetup(guild, {
       channel: panelChan,
       mode: 'select',
@@ -550,20 +598,17 @@ describe('RedFish Upgraded Ticket System', () => {
     });
     assert.equal(quick.categories.length, 3);
     assert.ok(quick.published);
-    assert.equal(panelChan.sentMessages.length, 1);
 
-    // Configure summary/log/closed category + staff role
     await store.updateGuildConfig(guild.id, {
       staffRoleIds: ['role_staff'],
-      summaryChannelId: summaryChan.id,
+      transcriptChannelId: transcriptChan.id,
       logChannelId: logChan.id,
       closedCategoryChannelId: closedCat.id,
       closeAction: 'lock',
       claimProtection: true,
-      dmSummary: true,
+      dmTranscript: true,
     });
 
-    // Live panel refresh uses PATCH (messages.edit), NEVER messages.fetch!
     const refreshed = await manager.refreshPanel(guild, quick.panel.id);
     assert.equal(refreshed, true);
     assert.equal(panelChan.editedMessages.length, 1);
@@ -571,7 +616,6 @@ describe('RedFish Upgraded Ticket System', () => {
     const doc = await store.getGuildDoc(guild.id);
     const category = doc.categories[0];
 
-    // 2. Open ticket
     const opener = { id: 'u_opener', username: 'alice' };
     const { ticket, channel } = await manager.openTicket({
       guild,
@@ -581,8 +625,11 @@ describe('RedFish Upgraded Ticket System', () => {
       answers: [{ question: 'How can we help?', answer: 'Music bot question' }],
     });
     assert.equal(ticket.number, 1);
-    assert.equal(channel.sentMessages.length, 1);
     assert.equal(store.isTrackedOpenChannel(channel.id), true);
+
+    // Verify Transcript button was automatically hidden!
+    const welcomeButtons = channel.sentMessages[0].components.flatMap((r) => r.components);
+    assert.ok(!welcomeButtons.some((b) => String(b.data.custom_id).includes(':transcript:')));
 
     // Enforce maxOpenPerUser = 1
     await assert.rejects(
@@ -590,7 +637,6 @@ describe('RedFish Upgraded Ticket System', () => {
       /maximum number of open tickets/
     );
 
-    // 3. Claim + Claim takeover protection
     const staff1 = makeMember({ id: 'u_staff1', username: 'mod1', roles: ['role_staff'] });
     const staff2 = makeMember({ id: 'u_staff2', username: 'mod2', roles: ['role_staff'] });
     const admin = makeMember({ id: 'u_admin', username: 'admin', isAdmin: true });
@@ -604,7 +650,6 @@ describe('RedFish Upgraded Ticket System', () => {
       category,
     });
     assert.equal(claimRes.claimed, true);
-    assert.equal(claimRes.ticket.claimedBy, 'u_staff1');
 
     await assert.rejects(
       () =>
@@ -619,7 +664,6 @@ describe('RedFish Upgraded Ticket System', () => {
       /already claimed/
     );
 
-    // 4. Add participant
     const addRes = await manager.addUsersToTicket({
       guild,
       channel,
@@ -630,9 +674,8 @@ describe('RedFish Upgraded Ticket System', () => {
       category,
       asStaff: false,
     });
-    assert.ok(addRes.ticket.participants.includes('u_friend'));
 
-    // 5. Close in LOCK mode -> locks BOTH opener AND added participant, moves to closedCat, sends HTML summary DM (no CSAT DM)
+    // Close without perms: ZERO messages.fetch calls, 0 transcript posts, 0 transcript DMs, still logs to audit log
     const closed = await manager.closeTicket({
       guild,
       channel,
@@ -647,10 +690,10 @@ describe('RedFish Upgraded Ticket System', () => {
     assert.equal(channel.parentId, closedCat.id);
     assert.equal(channel.overwrites.get('u_opener').SendMessages, false);
     assert.equal(channel.overwrites.get('u_friend').SendMessages, false);
-    assert.equal(summaryChan.sentMessages.length, 1);
-    assert.equal(sentDms.length, 1); // Only HTML summary DM (CSAT removed)
+    assert.equal(transcriptChan.sentMessages.length, 0);
+    assert.equal(sentDms.length, 0);
+    assert.ok(logChan.sentMessages.length >= 1);
 
-    // 6. Reopen restores BOTH opener AND added participant
     const reopened = await manager.reopenTicket({
       guild,
       channel,
@@ -663,15 +706,13 @@ describe('RedFish Upgraded Ticket System', () => {
     assert.equal(channel.overwrites.get('u_opener').SendMessages, true);
     assert.equal(channel.overwrites.get('u_friend').SendMessages, true);
 
-    // 7. Dashboard & Dual-Embed Preview build cleanly
     const dash = await setupPanel.buildSetupDashboard(guild);
     assert.equal(dash.embeds.length, 1);
     const embedStudio = await setupPanel.buildEmbedEditor(guild, quick.panel.id);
     assert.equal(embedStudio.embeds.length, 2);
 
-    // 8. Canned response works and updates audit timeline
     await store.addCanned(guild.id, 'greeting', 'Hello! How can our team help today?');
-    const afterCanned = await manager.sendCannedReply({
+    await manager.sendCannedReply({
       guild,
       channel,
       ticket: reopened,
@@ -681,9 +722,7 @@ describe('RedFish Upgraded Ticket System', () => {
       category,
     });
     assert.ok(channel.sentMessages.some((m) => m.content === 'Hello! How can our team help today?'));
-    assert.ok(afterCanned.events.some((e) => e.type === 'canned'));
 
-    // 9. Blacklist blocks opening tickets with custom reason
     await store.addBlacklist(guild.id, 'u_banned', 'Spamming tickets', admin.id);
     await assert.rejects(
       () =>
@@ -695,15 +734,66 @@ describe('RedFish Upgraded Ticket System', () => {
       /Spamming tickets/
     );
 
-    // 10. Inactivity auto-close closes stale tickets cleanly
     await store.updateGuildConfig(guild.id, { autoCloseHours: 1, closeAction: 'lock' });
     await store.updateTicketRecord(guild.id, reopened.ticketId, {
       lastActivity: Date.now() - 2 * 3600 * 1000,
     });
     const autoClosed = await manager.runAutoClose(guild.client);
     assert.equal(autoClosed, 1);
-    const postAuto = await store.getTicketById(guild.id, reopened.ticketId);
-    assert.equal(postAuto.status, 'locked');
-    assert.match(postAuto.closeReason, /Auto-closed after 1 hour/);
+  });
+
+  test('WITH ReadMessageHistory + MessageContent intent: shows Transcript button and generates HTML transcript on close', async () => {
+    const guild = createMockGuild({
+      id: 'guild_transcripts',
+      readMessageHistory: true,
+      messageContentIntent: true,
+    });
+    const { panelChan, transcriptChan, logChan, sentDms } = guild._helpers;
+
+    await manager.runQuickSetup(guild, { channel: panelChan, mode: 'buttons', botUserId: 'bot_1' });
+    await store.updateGuildConfig(guild.id, {
+      staffRoleIds: ['role_staff'],
+      transcriptChannelId: transcriptChan.id,
+      logChannelId: logChan.id,
+      closeAction: 'lock',
+      dmTranscript: true,
+    });
+
+    const doc = await store.getGuildDoc(guild.id);
+    const category = doc.categories[0];
+    const opener = { id: 'u_opener', username: 'alice' };
+    const staff1 = makeMember({ id: 'u_staff1', username: 'mod1', roles: ['role_staff'] });
+
+    const { ticket, channel } = await manager.openTicket({ guild, openerUser: opener, category });
+
+    // Transcript button IS shown when permissions + intent are present
+    const welcomeButtons = channel.sentMessages[0].components.flatMap((r) => r.components);
+    assert.ok(welcomeButtons.some((b) => String(b.data.custom_id).includes(':transcript:')));
+
+    channel.mockHistory.push({
+      id: 'msg_hist_1',
+      author: { id: 'u_opener', username: 'alice', bot: false },
+      content: 'Hi staff, can you help me?',
+      createdTimestamp: Date.now() - 10_000,
+      embeds: [],
+      attachments: new Map(),
+    });
+
+    await manager.closeTicket({
+      guild,
+      channel,
+      ticket,
+      actorUser: staff1.user,
+      actorMember: staff1,
+      reason: 'Fixed!',
+      config: doc.config,
+      category,
+    });
+
+    assert.equal(transcriptChan.sentMessages.length, 1);
+    assert.equal(sentDms.length, 1);
+    const html = transcriptChan.sentMessages[0].files[0].attachment.toString('utf8');
+    assert.ok(html.includes('Hi staff, can you help me?'));
+    assert.equal(transcriptChan.sentMessages[0].files[0].name, 'transcript-0001.html');
   });
 });

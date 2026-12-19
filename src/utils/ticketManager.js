@@ -16,7 +16,11 @@ const {
   formatChannelName,
   buildPanelPayload,
 } = require('./ticketPanels');
-const { createSummaryAttachment, formatDuration } = require('./ticketSummary');
+const {
+  canGenerateTranscript,
+  createTranscriptAttachment,
+  formatDuration,
+} = require('./ticketTranscript');
 
 const COLORS = {
   brand: store.BRAND_COLOR, // #e66229
@@ -330,7 +334,7 @@ function buildWelcomeEmbed(ticket, category) {
   return embed;
 }
 
-function buildTicketControlRows(ticket, config) {
+function buildTicketControlRows(ticket, config, { allowTranscript = false } = {}) {
   const controls = store.normalizeControls(config?.controls);
   const rows = [];
 
@@ -351,13 +355,6 @@ function buildTicketControlRows(ticket, config) {
         .setStyle(ButtonStyle.Success),
       EMOJIS.reopen
     );
-    const summaryBtn = applyEmoji(
-      new ButtonBuilder()
-        .setCustomId(`rticket:summary:${ticket.ticketId}`)
-        .setLabel('Summary')
-        .setStyle(ButtonStyle.Secondary),
-      EMOJIS.summary
-    );
     const deleteBtn = applyEmoji(
       new ButtonBuilder()
         .setCustomId(`rticket:delete:${ticket.ticketId}`)
@@ -365,14 +362,28 @@ function buildTicketControlRows(ticket, config) {
         .setStyle(ButtonStyle.Danger),
       EMOJIS.delete
     );
-    rows.push(new ActionRowBuilder().addComponents(reopenBtn, summaryBtn, deleteBtn));
+    const lockedButtons = [reopenBtn];
+    if (allowTranscript) {
+      lockedButtons.push(
+        applyEmoji(
+          new ButtonBuilder()
+            .setCustomId(`rticket:transcript:${ticket.ticketId}`)
+            .setLabel('Transcript')
+            .setStyle(ButtonStyle.Secondary),
+          EMOJIS.transcript
+        )
+      );
+    }
+    lockedButtons.push(deleteBtn);
+    rows.push(new ActionRowBuilder().addComponents(lockedButtons));
     return rows;
   }
 
-  const order = ['claim', 'addUser', 'addStaff', 'removeUser', 'summary', 'close'];
+  const order = ['claim', 'addUser', 'addStaff', 'removeUser', 'transcript', 'close'];
   const buttons = [];
 
   for (const key of order) {
+    if (key === 'transcript' && !allowTranscript) continue;
     const cfg = controls[key];
     if (!cfg || !cfg.enabled) continue;
 
@@ -407,7 +418,8 @@ async function updateWelcomeMessage(channel, ticket, config, category = null) {
   if (!channel || !ticket?.welcomeMessageId) return false;
   try {
     const embed = buildWelcomeEmbed(ticket, category);
-    const components = buildTicketControlRows(ticket, config);
+    const allowTranscript = canGenerateTranscript(channel.guild, channel);
+    const components = buildTicketControlRows(ticket, config, { allowTranscript });
     await channel.messages.edit(ticket.welcomeMessageId, {
       embeds: [embed],
       components,
@@ -511,6 +523,9 @@ async function openTicket({
         PermissionsBitField.Flags.AttachFiles,
         PermissionsBitField.Flags.ManageChannels,
         PermissionsBitField.Flags.ManageMessages,
+        ...(me.permissions.has(PermissionsBitField.Flags.ReadMessageHistory)
+          ? [PermissionsBitField.Flags.ReadMessageHistory]
+          : []),
       ],
     },
   ];
@@ -565,7 +580,8 @@ async function openTicket({
 
   const mentionParts = [`<@${openerUser.id}>`, ...mentionRoleIds.map((id) => `<@&${id}>`)];
   const welcomeEmbed = buildWelcomeEmbed(ticket, category);
-  const controlRows = buildTicketControlRows(ticket, config);
+  const allowTranscript = canGenerateTranscript(guild, channel);
+  const controlRows = buildTicketControlRows(ticket, config, { allowTranscript });
 
   const welcomeMsg = await channel.send({
     content: mentionParts.join(' '),
@@ -859,32 +875,36 @@ async function closeTicket({
     }
   );
 
-  const guildIconUrl = typeof guild.iconURL === 'function' ? guild.iconURL({ extension: 'png', size: 128 }) : null;
+  const shouldNotifyOpener = !isOpener || isAutoClose;
+  const allowTranscript = canGenerateTranscript(guild, channel);
 
-  // 1. Send HTML summary to Summary/Archive Channel
-  if (config.summaryChannelId) {
-    const sumChan = await guild.channels.fetch(config.summaryChannelId).catch(() => null);
-    if (sumChan && sumChan.isTextBased()) {
-      const summaryAttachment = createSummaryAttachment(updated, {
-        guildName: guild.name,
-        guildIconUrl,
-      });
-      const sumEmbed = new EmbedBuilder()
+  let transcriptResult = null;
+  if (allowTranscript && (config.transcriptChannelId || (shouldNotifyOpener && config.dmTranscript))) {
+    transcriptResult = await createTranscriptAttachment(updated, channel, guild).catch(() => null);
+  }
+
+  // 1. Send HTML transcript to Transcript Channel (ONLY when bot has read perms + MessageContent intent)
+  if (transcriptResult && config.transcriptChannelId) {
+    const tChan = await guild.channels.fetch(config.transcriptChannelId).catch(() => null);
+    if (tChan && tChan.isTextBased()) {
+      const tEmbed = new EmbedBuilder()
         .setColor(shouldDelete ? COLORS.red : COLORS.blurple)
-        .setTitle(`Ticket Summary • #${padded}`)
+        .setTitle(`Ticket Transcript • #${padded}`)
         .setDescription(
           [
             `> **Ticket:** \`#${padded}\` (${updated.categoryName || 'Support'})`,
             `> **Opened By:** <@${updated.openerId}>`,
             `> **Closed By:** ${actorUser ? `<@${actorUser.id}>` : '`Auto-Close`'}`,
             `> **Claimed By:** ${updated.claimedBy ? `<@${updated.claimedBy}>` : '`Unclaimed`'}`,
+            `> **Messages:** \`${transcriptResult.messageCount}\` • **Duration:** \`${formatDuration(
+              now - (updated.createdAt || now)
+            )}\``,
             `> **Reason:** ${finalReason}`,
-            `> **Duration:** \`${formatDuration(now - (updated.createdAt || now))}\``,
           ].join('\n')
         )
-        .setFooter({ text: 'RedFish Ticket Summary' })
+        .setFooter({ text: 'RedFish Ticket Transcript' })
         .setTimestamp(now);
-      await sumChan.send({ embeds: [sumEmbed], files: [summaryAttachment] }).catch(() => {});
+      await tChan.send({ embeds: [tEmbed], files: [transcriptResult.attachment] }).catch(() => {});
     }
   }
 
@@ -906,15 +926,10 @@ async function closeTicket({
       .setTimestamp(now)
   );
 
-  // 3. DM Opener HTML Summary copy
-  const shouldNotifyOpener = !isOpener || isAutoClose;
-  if (shouldNotifyOpener && config.dmSummary) {
+  // 3. DM Opener HTML Transcript (ONLY when bot has read perms + MessageContent intent)
+  if (transcriptResult && shouldNotifyOpener && config.dmTranscript) {
     const openerUser = await guild.client.users.fetch(updated.openerId).catch(() => null);
     if (openerUser) {
-      const memberSummaryAttachment = createSummaryAttachment(updated, {
-        guildName: guild.name,
-        guildIconUrl,
-      });
       const dmEmbed = new EmbedBuilder()
         .setColor(COLORS.brand)
         .setTitle(`Ticket #${padded} Closed — ${guild.name}`)
@@ -924,11 +939,11 @@ async function closeTicket({
             `> **Reason:** ${finalReason}`,
             `> **Duration:** \`${formatDuration(now - (updated.createdAt || now))}\``,
             '',
-            'Attached is a copy of your ticket summary for your records.',
+            'Attached is a copy of your ticket transcript for your records.',
           ].join('\n')
         )
         .setTimestamp(now);
-      await openerUser.send({ embeds: [dmEmbed], files: [memberSummaryAttachment] }).catch(() => {});
+      await openerUser.send({ embeds: [dmEmbed], files: [transcriptResult.attachment] }).catch(() => {});
     }
   }
 

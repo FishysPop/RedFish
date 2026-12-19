@@ -3,27 +3,27 @@
  */
 module.exports = {
   // Brand & Panel
-  ticket: '<:rf_ticket:1583634065930723408>',
-  settings: '<:gearsixduotone128:1583634652512653363>',
+  ticket: '<:ticketfill:1583639885162741900>',
+  settings: '<:gearsixfill:1583640272624156712>',
 
   // Default Categories
-  generalSupport: '<:rf_general:1583634194322685962>',
-  serverSupport: '<:rf_server:1583634370349240391>',
-  reportIssue: '<:shieldwarningduotone128:1583634928955031644>',
+  generalSupport: '<:chatcircledotsfill:1583639896940085338>',
+  serverSupport: '<:wrenchfill:1583639908168241242>',
+  reportIssue: '<:shieldwarningfill:1583639924970623087>',
 
   // In-Ticket Controls
-  claim: '<:handwavingduotone128:1583634907526332507>',
-  unclaim: '<:arrowuupleftduotone128:1583634868376707103>',
-  addUser: '<:userplusduotone128:1583634815553380513>',
-  addStaff: '<:shieldplusduotone128:1583634802316410910>',
-  removeUser: '<:userminusduotone128:1583634790534357206>',
-  summary: '<:filetextduotone128:1583634777117032500>',
-  close: '<:lockduotone128:1583634756753428530>',
-  reopen: '<:lockopenduotone128:1583634718404907058>',
-  delete: '<:trashduotone128:1583634667888971878>',
+  claim: '<:handwavingfill:1583639961192894604>',
+  unclaim: '<:arrowuupleftfill:1583639973331206214>',
+  addUser: '<:userplusfill:1583639984135602257>',
+  addStaff: '<:shieldplusfill:1583640185407537293>',
+  removeUser: '<:userminusfill:1583640213891186778>',
+  transcript: '<:filetextfill:1583640226625224785>',
+  close: '<:lockfill:1583640236800348228>',
+  reopen: '<:lockopenfill:1583640247370125482>',
+  delete: '<:trashfill:1583640262008242397>',
 
   // Status Indicators
-  statusOpen: '<:radiobuttonduotone128:1583634639828815945>',
-  statusLocked: '<:lockduotone128:1583634756753428530>',
-  statusClosed: '<:folderlockduotone128:1583634626906423366>',
+  statusOpen: '<:radiobuttonfill:1583640284405960714>',
+  statusLocked: '<:lockfill:1583640236800348228>',
+  statusClosed: '<:folderlockfill:1583640541462134916>',
 };

@@ -33,10 +33,10 @@ const DEFAULT_CONTROLS = {
     emoji: EMOJIS.removeUser,
     style: 'secondary',
   },
-  summary: {
+  transcript: {
     enabled: true,
-    label: 'Summary',
-    emoji: EMOJIS.summary,
+    label: 'Transcript',
+    emoji: EMOJIS.transcript,
     style: 'secondary',
   },
   close: {
@@ -181,13 +181,13 @@ function normalizeConfigObject(raw) {
     defaultCategoryChannelId: c.defaultCategoryChannelId || null,
     closedCategoryChannelId: c.closedCategoryChannelId || null,
     logChannelId: c.logChannelId || null,
-    summaryChannelId: c.summaryChannelId || null,
+    transcriptChannelId: c.transcriptChannelId || null,
     maxOpenPerUser: Number.isFinite(Number(c.maxOpenPerUser)) ? Number(c.maxOpenPerUser) : 1,
     autoCloseHours: Number.isFinite(Number(c.autoCloseHours)) ? Number(c.autoCloseHours) : 0,
     closeAction: c.closeAction === 'delete' ? 'delete' : 'lock',
     allowOpenerClose: c.allowOpenerClose !== false,
     claimProtection: c.claimProtection !== false,
-    dmSummary: c.dmSummary !== false,
+    dmTranscript: c.dmTranscript !== false,
     inlineUserSelect: Boolean(c.inlineUserSelect),
     controls: normalizeControls(c.controls),
   };

@@ -21,7 +21,7 @@ const CONTROL_LABELS = {
   addUser: 'Add User',
   addStaff: 'Add Ad-Hoc Staff',
   removeUser: 'Remove User',
-  summary: 'HTML Summary Export',
+  transcript: 'HTML Transcript (when permitted)',
   close: 'Close Ticket',
 };
 
@@ -72,7 +72,7 @@ async function buildSetupDashboard(guild) {
 
   const openCatText = config.defaultCategoryChannelId ? `<#${config.defaultCategoryChannelId}>` : 'Server root';
   const closedCatText = config.closedCategoryChannelId ? `<#${config.closedCategoryChannelId}>` : 'None';
-  const summaryText = config.summaryChannelId ? `<#${config.summaryChannelId}>` : 'Not set';
+  const transcriptText = config.transcriptChannelId ? `<#${config.transcriptChannelId}>` : 'Not set';
   const logText = config.logChannelId ? `<#${config.logChannelId}>` : 'Not set';
 
   const maxOpenText = config.maxOpenPerUser > 0 ? String(config.maxOpenPerUser) : 'Unlimited';
@@ -99,9 +99,9 @@ async function buildSetupDashboard(guild) {
         '**ACTIVE SERVER SETTINGS & TICKET CONTROLS**',
         `> **Status:** \`${doc.enabled ? 'ENABLED' : 'DISABLED'}\` • **Staff Roles:** ${staffText}`,
         `> **Ticket Categories:** Open: ${openCatText} • Closed: ${closedCatText}`,
-        `> **Logging & Summaries:** Summaries: ${summaryText} • Audit Logs: ${logText}`,
+        `> **Logging & Transcripts:** Transcripts: ${transcriptText} • Audit Logs: ${logText}`,
         `> **Limits & Lifecycle:** Max Open: \`${maxOpenText}\` • Auto-Close: \`${autoCloseText}\` • On Close: \`${closeActionText}\``,
-        `> **Member Options:** DM Summary: \`${config.dmSummary ? 'ON' : 'OFF'}\` • Opener Close: \`${
+        `> **Member Options:** DM Transcript: \`${config.dmTranscript ? 'ON' : 'OFF'}\` • Opener Close: \`${
           config.allowOpenerClose ? 'ON' : 'OFF'
         }\``,
         `> **Categories:** \`${categories.length} configured\` (${catSummary})`,
@@ -110,7 +110,7 @@ async function buildSetupDashboard(guild) {
         '-# Need a fast start? Click **Quick Setup** for instant defaults, then **Deploy Panel**.',
       ].join('\n')
     )
-    .setFooter({ text: 'RedFish Tickets • 100% interaction-based (no message content intent required)' });
+    .setFooter({ text: 'RedFish Tickets • Transcripts activate automatically when bot has read permissions' });
 
   const hasSetup = categories.length > 0 && panels.length > 0;
 
@@ -173,7 +173,7 @@ async function buildChannelsView(guild) {
   const config = await store.getGuildConfig(guild.id);
   const openCat = config.defaultCategoryChannelId ? `<#${config.defaultCategoryChannelId}>` : 'Server root';
   const closedCat = config.closedCategoryChannelId ? `<#${config.closedCategoryChannelId}>` : 'Not set';
-  const summaryChan = config.summaryChannelId ? `<#${config.summaryChannelId}>` : 'Not set';
+  const transcriptChan = config.transcriptChannelId ? `<#${config.transcriptChannelId}>` : 'Not set';
   const logChan = config.logChannelId ? `<#${config.logChannelId}>` : 'Not set';
 
   const embed = new EmbedBuilder()
@@ -184,7 +184,7 @@ async function buildChannelsView(guild) {
         '**DEFAULT TICKET ROUTING & LOGGING CHANNELS**',
         `> **Default Open Category:** ${openCat}`,
         `> **Closed / Archive Category:** ${closedCat} *(used when On Close = LOCK)*`,
-        `> **Summary Archive Channel:** ${summaryChan} *(receives HTML Ticket Summaries)*`,
+        `> **Transcript Channel:** ${transcriptChan} *(used only when bot has read permissions)*`,
         `> **Audit Log Channel:** ${logChan} *(receives open/claim/close logs)*`,
         '',
         'Select channels below. Use **Clear** buttons to remove any configured channel.',
@@ -194,7 +194,7 @@ async function buildChannelsView(guild) {
   const row1 = new ActionRowBuilder().addComponents(
     btn('rtsetup:chan:clear_open', 'Clear Open Cat', ButtonStyle.Secondary, !config.defaultCategoryChannelId),
     btn('rtsetup:chan:clear_closed', 'Clear Closed Cat', ButtonStyle.Secondary, !config.closedCategoryChannelId),
-    btn('rtsetup:chan:clear_summary', 'Clear Summaries', ButtonStyle.Secondary, !config.summaryChannelId),
+    btn('rtsetup:chan:clear_transcript', 'Clear Transcripts', ButtonStyle.Secondary, !config.transcriptChannelId),
     btn('rtsetup:chan:clear_logs', 'Clear Logs', ButtonStyle.Secondary, !config.logChannelId),
     btn('rtsetup:nav:home', 'Back', ButtonStyle.Secondary)
   );
@@ -211,9 +211,9 @@ async function buildChannelsView(guild) {
     [ChannelType.GuildCategory],
     1
   );
-  const selSummary = buildChannelSelect(
-    'rtsetup:select:summary_chan',
-    'Select channel for closed-ticket HTML summaries...',
+  const selTranscript = buildChannelSelect(
+    'rtsetup:select:transcript_chan',
+    'Select channel for closed-ticket HTML transcripts...',
     [ChannelType.GuildText, ChannelType.GuildAnnouncement],
     1
   );
@@ -224,7 +224,7 @@ async function buildChannelsView(guild) {
     1
   );
 
-  return { content: null, embeds: [embed], components: [row1, selOpen, selClosed, selSummary, selLogs] };
+  return { content: null, embeds: [embed], components: [row1, selOpen, selClosed, selTranscript, selLogs] };
 }
 
 // --- 4. Categories List & Category Editor ---
@@ -778,7 +778,7 @@ async function buildLimitsView(guild) {
         `> **On Close Action:** \`${config.closeAction === 'delete' ? 'DELETE CHANNEL' : 'LOCK & ARCHIVE'}\``,
         `> **Allow Opener to Close:** \`${config.allowOpenerClose ? 'ENABLED' : 'STAFF ONLY'}\``,
         `> **Claim Takeover Protection:** \`${config.claimProtection ? 'ENABLED' : 'OFF'}\``,
-        `> **DM Summary on Close:** \`${config.dmSummary ? 'ENABLED' : 'DISABLED'}\``,
+        `> **DM Transcript on Close:** \`${config.dmTranscript ? 'ENABLED' : 'DISABLED'}\` *(only if bot has read perms)*`,
       ].join('\n')
     );
 
@@ -803,9 +803,9 @@ async function buildLimitsView(guild) {
       config.claimProtection ? ButtonStyle.Primary : ButtonStyle.Secondary
     ),
     btn(
-      'rtsetup:limits:dm_summary',
-      `DM Summary: ${config.dmSummary ? 'ON' : 'OFF'}`,
-      config.dmSummary ? ButtonStyle.Primary : ButtonStyle.Secondary
+      'rtsetup:limits:dm_transcript',
+      `DM Transcript: ${config.dmTranscript ? 'ON' : 'OFF'}`,
+      config.dmTranscript ? ButtonStyle.Primary : ButtonStyle.Secondary
     ),
     btn('rtsetup:nav:home', 'Back to Dashboard', ButtonStyle.Secondary)
   );

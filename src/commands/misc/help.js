@@ -16,6 +16,13 @@ module.exports = {
       /autoroom-setup | A setup menu for autorooms
       /level-settings | Disable or enable levels
       /welcome-setup | A setup menu for welcomes
+      \nTickets
+      /ticket quick-setup | Instant 1-command ticket setup with live panel
+      /ticket setup | Open the interactive visual Ticket Configuration Dashboard
+      /ticket open | Open a support ticket (with optional category/form)
+      /ticket close, reopen, claim, add, addstaff, remove, reply, info, summary, archive | Full ticket lifecycle & staff tools
+      /ticketconfig | Power-user admin config (staff, controls, canned replies, blacklist, categories)
+      /ticketpanel | Create, style, link, preview, and deploy multiple ticket panels
       \nGiveaways
       /giveaway create | Creates a giveaway
       /giveaway delete | Delete an active giveaway

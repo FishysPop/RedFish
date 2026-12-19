@@ -1,13 +1,20 @@
-const {Client,Interaction,PermissionsBitField,ChannelType,EmbedBuilder,ActionRowBuilder,ButtonBuilder,ButtonStyle, MessageFlags} = require("discord.js");
-const Ticket = require("../../models/Ticket");
+const {
+  PermissionsBitField,
+  EmbedBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  MessageFlags,
+} = require("discord.js");
 const Giveaway = require("../../models/Giveaway");
+const ticketStore = require("../../utils/ticketStore");
+const ticketManager = require("../../utils/ticketManager");
+const { buildIntakeModal } = require("../../utils/ticketPanels");
 
 module.exports = async (interaction, client, handler) => {
   if (interaction.isButton()) {
     const buttonname = interaction.customId;
-    const user = interaction.user.username;
     const usera = interaction.user;
-    const discriminator = interaction.user.discriminator;
     const player = client.manager.players.get(interaction.guildId);
     try {
       const executePlayerActionWithRetry = async (actionFn) => {
@@ -117,7 +124,7 @@ module.exports = async (interaction, client, handler) => {
         case "Shuffle":
           try {
             player.queue.shuffle();
-            const PlayerShuffleEmbed = await new EmbedBuilder()
+            const PlayerShuffleEmbed = new EmbedBuilder()
               .setColor("#e66229")
               .setDescription(`${usera} has shuffled the queue.`);
             interaction.reply({ embeds: [PlayerShuffleEmbed] });
@@ -129,161 +136,126 @@ module.exports = async (interaction, client, handler) => {
           }
 
           break;
-        case "Ticket":
-          const ticket = await Ticket.findOne({
-            guildId: interaction.guild.id,
-          });
-          if (
-            !interaction.guild.members.me.permissions.has(
-              PermissionsBitField.Flags.ManageChannels
-            )
-          )
+        // --- Legacy Ticket Button Compatibility (safely delegated to upgraded ticketManager) ---
+        case "Ticket": {
+          const doc = await ticketStore.getGuildDoc(interaction.guild.id, { createIfMissing: false });
+          if (!doc || doc.enabled === false) {
             return await interaction.reply({
-              content: "I do not have manageChannels permission",
-              flags: MessageFlags.Ephemeral,
-            });
-          if (!ticket) {
-            interaction.reply({
-              content: `Tickets have been disabled on this server **/ticket setup** or **/ticket quicksetup** to re-enable it`,
-              flags: MessageFlags.Ephemeral,
-            });
-            return;
-          }
-
-          try {
-            ticketChannel = await interaction.guild.channels.create({
-              name: `ticket-${ticket.ticketNumber}`,
-              type: ChannelType.GuildText,
-              parent: `${ticket.category}`,
-              permissionOverwrites: [
-                {
-                  id: interaction.guild.id,
-                  deny: [PermissionsBitField.Flags.ViewChannel],
-                },
-                {
-                  id: interaction.user.id,
-                  allow: [PermissionsBitField.Flags.ViewChannel],
-                },
-                {
-                  id: client.user.id,
-                  allow: [PermissionsBitField.Flags.ViewChannel],
-                },
-                {
-                  id: ticket.role,
-                  allow: [PermissionsBitField.Flags.ViewChannel],
-                },
-              ],
-            });
-            await interaction.reply({
-              content: `Ticket Created ${ticketChannel}`,
-              flags: MessageFlags.Ephemeral,
-            });
-            ticket.ticketNumber = ticket.ticketNumber + 1;
-            await ticket.save();
-
-            const ticketEmbed = await new EmbedBuilder()
-              .setColor("#e66229")
-              .setTitle(
-                `${interaction.user.username}#${interaction.user.discriminator}'s ticket`
-              );
-            const Delete = new ButtonBuilder()
-              .setCustomId("delete")
-              .setLabel("Delete")
-              .setStyle(ButtonStyle.Danger);
-            const Archive = new ButtonBuilder()
-              .setCustomId("archive")
-              .setLabel("Archive")
-              .setStyle(ButtonStyle.Success);
-            const row = new ActionRowBuilder().addComponents(Delete, Archive);
-            setTimeout(delay, 1000);
-            function delay() {
-              ticketChannel.send({ embeds: [ticketEmbed], components: [row] });
-            }
-          } catch (error) {
-            console.log(error);
-            interaction.reply({
-              content: `The ticket category or Ticket staff role was deleted \nPlease run **/ticket disable** then **/ticket quicksetup** or **/ticket setup**`,
+              content: "Tickets are currently disabled on this server. An admin can run `/ticket quick-setup` or `/ticket setup`.",
               flags: MessageFlags.Ephemeral,
             });
           }
-
-          break;
-        case "delete":
-          if (
-            !interaction.guild.members.me.permissions.has(
-              PermissionsBitField.Flags.ManageChannels
-            )
-          )
+          const category = doc.categories.find((c) => c.enabled !== false);
+          if (!category) {
             return await interaction.reply({
-              content: "I do not have manageChannels permission",
-              flags: MessageFlags.Ephemeral,
-            });
-          try {
-            const channelTarget = interaction.channel;
-            channelTarget.delete();
-          } catch (error) {
-            interaction.reply({
-              content: `Error while deleting ${error}`,
+              content: "No active ticket categories are configured. Ask an admin to run `/ticket setup`.",
               flags: MessageFlags.Ephemeral,
             });
           }
-
-          break;
-        case "archive":
-          let role = interaction.guild.roles;
-          const ticket2 = await Ticket.findOne({
-            guildId: interaction.guild.id,
-          });
-          if (
-            !interaction.guild.members.me.permissions.has(
-              PermissionsBitField.Flags.ManageChannels
-            )
-          )
-            return await interaction.reply({
-              content: "I do not have manageChannels permission",
-              flags: MessageFlags.Ephemeral,
-            });
-
-          try {
-            const channelTarget = interaction.channel;
-            if (
-              interaction.guild.roles.cache.some(
-                (role) => role.id === ticket2.role
-              )
-            ) {
-              channelTarget.permissionOverwrites.set([
-                {
-                  id: interaction.guild.id,
-                  deny: [PermissionsBitField.Flags.ViewChannel],
-                },
-                {
-                  id: ticket2.role,
-                  allow: [PermissionsBitField.Flags.ViewChannel],
-                },
-                {
-                  id: client.user.id,
-                  allow: [PermissionsBitField.Flags.ViewChannel],
-                },
-              ]);
-              interaction.channel.setName(
-                `${interaction.channel.name} Archived`
-              );
-              interaction.reply("**Ticket Archived**");
-            } else {
-              interaction.reply({
-                content: `The Ticket staff role was deleted \nPlease run **/ticket disable** then **/ticket quicksetup** or **/ticket setup**`,
-                flags: MessageFlags.Ephemeral,
-              });
-            }
-          } catch (error) {
-            console.log(error);
-            interaction.reply({
-              content: `The ticket category or Ticket staff role was deleted \nPlease run **/ticket disable** then **/ticket quicksetup** or **/ticket setup**`,
-              flags: MessageFlags.Ephemeral,
-            });
+          if ((category.questions || []).length > 0) {
+            return await interaction.showModal(
+              buildIntakeModal({ panelId: doc.panels[0]?.id || null, category, forUserId: interaction.user.id })
+            );
           }
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+          try {
+            const { channel } = await ticketManager.openTicket({
+              guild: interaction.guild,
+              openerUser: interaction.user,
+              category,
+              panelId: doc.panels[0]?.id || null,
+            });
+            return await interaction.editReply({ content: `✅ Ticket created: <#${channel.id}>` });
+          } catch (err) {
+            return await interaction.editReply({ content: `❌ ${err.message || "Could not create ticket."}` });
+          }
+        }
+        case "delete": {
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+          const doc = await ticketStore.getGuildDoc(interaction.guild.id, { createIfMissing: false });
+          if (!doc) {
+            return await interaction.editReply({ content: "❌ Ticket system is not configured on this server." });
+          }
+          const record = await ticketStore.getTicketByChannel(interaction.guild.id, interaction.channelId);
+          const category = record ? doc.categories.find((c) => c.id === record.categoryId) || null : null;
 
+          // Security fix: require staff/admin permission and verify this is actually a ticket channel
+          const isAllowed = record
+            ? ticketManager.canManageTicket(interaction.member, record, doc.config, category)
+            : ticketManager.isStaffFor(interaction.member, doc.config);
+          if (!isAllowed) {
+            return await interaction.editReply({ content: "❌ Only ticket staff or administrators can delete ticket channels." });
+          }
+          if (!record && !interaction.channel.name.startsWith("ticket-")) {
+            return await interaction.editReply({ content: "❌ This channel is not a recognized ticket channel." });
+          }
+          if (record) {
+            await ticketManager.closeTicket({
+              guild: interaction.guild,
+              channel: interaction.channel,
+              ticket: record,
+              actorUser: interaction.user,
+              actorMember: interaction.member,
+              reason: "Deleted via legacy button",
+              config: doc.config,
+              category,
+              forceDelete: true,
+            });
+            return await interaction.editReply({ content: "🗑️ Deleting ticket channel in 3 seconds..." });
+          }
+          if (!interaction.guild.members.me.permissions.has(PermissionsBitField.Flags.ManageChannels)) {
+            return await interaction.editReply({ content: "❌ I need the **Manage Channels** permission." });
+          }
+          await interaction.editReply({ content: "🗑️ Deleting legacy ticket channel in 3 seconds..." });
+          setTimeout(() => interaction.channel.delete().catch(() => {}), 3000);
           break;
+        }
+        case "archive": {
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+          const doc = await ticketStore.getGuildDoc(interaction.guild.id, { createIfMissing: false });
+          if (!doc) {
+            return await interaction.editReply({ content: "❌ Ticket system is not configured on this server." });
+          }
+          const record = await ticketStore.getTicketByChannel(interaction.guild.id, interaction.channelId);
+          const category = record ? doc.categories.find((c) => c.id === record.categoryId) || null : null;
+
+          const isAllowed = record
+            ? ticketManager.canCloseTicket(interaction.member, record, doc.config, category)
+            : ticketManager.isStaffFor(interaction.member, doc.config);
+          if (!isAllowed) {
+            return await interaction.editReply({ content: "❌ You do not have permission to archive this ticket." });
+          }
+          if (record) {
+            await ticketManager.closeTicket({
+              guild: interaction.guild,
+              channel: interaction.channel,
+              ticket: record,
+              actorUser: interaction.user,
+              actorMember: interaction.member,
+              reason: "Archived via legacy button",
+              config: { ...doc.config, closeAction: "lock" },
+              category,
+            });
+            return await interaction.editReply({ content: "🔒 Ticket archived." });
+          }
+          if (!interaction.channel.name.startsWith("ticket-")) {
+            return await interaction.editReply({ content: "❌ This channel is not a recognized ticket channel." });
+          }
+          const staffRoleId = doc.config.staffRoleIds[0];
+          const overwrites = [
+            { id: interaction.guild.id, deny: [PermissionsBitField.Flags.ViewChannel] },
+            { id: client.user.id, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages] },
+          ];
+          if (staffRoleId) {
+            overwrites.push({ id: staffRoleId, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages] });
+          }
+          await interaction.channel.permissionOverwrites.set(overwrites);
+          if (!interaction.channel.name.startsWith("closed-")) {
+            await interaction.channel.setName(`closed-${interaction.channel.name}`.slice(0, 100)).catch(() => {});
+          }
+          await interaction.editReply({ content: "🔒 **Ticket Archived**" });
+          break;
+        }
         case "giveawayEnter":
           const giveaway = await Giveaway.findOne({
             messageId: interaction.message.id,

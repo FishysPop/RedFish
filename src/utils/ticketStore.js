@@ -309,7 +309,7 @@ async function updateGuildConfig(guildId, patch) {
   const updated = await models.TicketConfig.findOneAndUpdate(
     { guildId },
     { $set: { config: merged, enabled: true } },
-    { new: true, upsert: true }
+    { returnDocument: 'after', upsert: true }
   );
   return toPlainGuildDoc(updated).config;
 }
@@ -349,7 +349,7 @@ async function nextTicketNumber(guildId) {
   const updated = await models.TicketConfig.findOneAndUpdate(
     { guildId },
     { $inc: { ticketCounter: 1 } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   return Number(updated?.ticketCounter || 1);
 }
@@ -791,7 +791,7 @@ async function updateTicketRecord(guildId, ticketId, patch, event = null) {
   const updated = await models.TicketRecord.findOneAndUpdate(
     { guildId, ticketId },
     update,
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!updated) return null;
   const plain = toPlainTicket(updated);

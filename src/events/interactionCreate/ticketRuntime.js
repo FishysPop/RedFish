@@ -12,7 +12,7 @@ const store = require('../../utils/ticketStore');
 const manager = require('../../utils/ticketManager');
 const EMOJIS = require('../../utils/ticketEmojis');
 const { buildIntakeModal, buildPanelPayload } = require('../../utils/ticketPanels');
-const { createSummaryAttachment } = require('../../utils/ticketSummary');
+const { canGenerateTranscript, createTranscriptAttachment } = require('../../utils/ticketTranscript');
 
 async function safeError(interaction, message) {
   const payload = {
@@ -79,6 +79,28 @@ async function beginOpenFlow(interaction, { panelId, categoryId, forUserId = nul
   });
 }
 
+async function handleTranscriptExport(interaction, ticket, config, category) {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const isStaff = manager.canManageTicket(interaction.member, ticket, config, category);
+  if (!isStaff && ticket.openerId !== interaction.user.id) {
+    return interaction.editReply({ content: '❌ You do not have permission to export this transcript.' });
+  }
+  if (!canGenerateTranscript(interaction.guild, interaction.channel)) {
+    return interaction.editReply({
+      content:
+        '❌ Transcripts are unavailable because the bot does not have **Read Message History** permission and the **Message Content** intent enabled.',
+    });
+  }
+  const result = await createTranscriptAttachment(ticket, interaction.channel, interaction.guild);
+  if (!result) {
+    return interaction.editReply({ content: '❌ Could not generate transcript.' });
+  }
+  return interaction.editReply({
+    content: `${EMOJIS.transcript} HTML Transcript for Ticket **#${String(ticket.number).padStart(4, '0')}** (${result.messageCount} messages):`,
+    files: [result.attachment],
+  });
+}
+
 module.exports = async (interaction, client) => {
   const id = interaction.customId;
   if (!id || !id.startsWith('rticket:')) return;
@@ -98,7 +120,6 @@ module.exports = async (interaction, client) => {
       const [, , panelId] = parts;
       const categoryId = interaction.values[0];
 
-      // Auto-reset panel dropdown so user can re-select smoothly
       const panel = await store.getPanel(interaction.guildId, panelId);
       if (panel) {
         const categories = await store.listCategories(interaction.guildId);
@@ -147,27 +168,7 @@ module.exports = async (interaction, client) => {
       return interaction.editReply({ content: `✅ Your ticket has been created: <#${channel.id}>` });
     }
 
-    // --- 2. Archive Summary Download Button ---
-    if (interaction.isButton() && action === 'archive_dl') {
-      const [, , ticketId] = parts;
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      const config = await store.getGuildConfig(interaction.guildId);
-      if (!manager.isStaffFor(interaction.member, config)) {
-        return interaction.editReply({ content: '❌ Only ticket staff can download archived summaries.' });
-      }
-      const ticket = await store.getTicketById(interaction.guildId, ticketId);
-      if (!ticket) return interaction.editReply({ content: '❌ Archived ticket not found.' });
-      const attachment = createSummaryAttachment(ticket, {
-        guildName: interaction.guild.name,
-        guildIconUrl: interaction.guild.iconURL({ extension: 'png', size: 128 }),
-      });
-      return interaction.editReply({
-        content: `${EMOJIS.summary} Ticket Summary for **#${String(ticket.number).padStart(4, '0')}**:`,
-        files: [attachment],
-      });
-    }
-
-    // --- 3. Inline Quick-Add User Dropdown ---
+    // --- 2. Inline Quick-Add User Dropdown ---
     if (interaction.isUserSelectMenu() && action === 'inline_add') {
       const [, , ticketId] = parts;
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
@@ -188,7 +189,7 @@ module.exports = async (interaction, client) => {
       return interaction.editReply({ content: `✅ Added ${added.map((m) => m.user.username).join(', ')}.` });
     }
 
-    // --- 4. Locked Ticket Quick Buttons (Reopen, Delete, Summary) ---
+    // --- 3. Locked Ticket Quick Buttons (Reopen, Delete, Transcript) ---
     if (interaction.isButton() && action === 'reopen') {
       const [, , ticketId] = parts;
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
@@ -233,25 +234,13 @@ module.exports = async (interaction, client) => {
       return interaction.editReply({ content: `${EMOJIS.delete} Deleting ticket channel in 3 seconds...` });
     }
 
-    if (interaction.isButton() && action === 'summary') {
+    if (interaction.isButton() && action === 'transcript') {
       const [, , ticketId] = parts;
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const { ticket, config, category } = await resolveTicketContext(interaction, ticketId);
-      const isStaff = manager.canManageTicket(interaction.member, ticket, config, category);
-      if (!isStaff && ticket.openerId !== interaction.user.id) {
-        return interaction.editReply({ content: '❌ You do not have permission to view this summary.' });
-      }
-      const attachment = createSummaryAttachment(ticket, {
-        guildName: interaction.guild.name,
-        guildIconUrl: interaction.guild.iconURL({ extension: 'png', size: 128 }),
-      });
-      return interaction.editReply({
-        content: `${EMOJIS.summary} Interactive HTML Summary for Ticket **#${String(ticket.number).padStart(4, '0')}**:`,
-        files: [attachment],
-      });
+      return await handleTranscriptExport(interaction, ticket, config, category);
     }
 
-    // --- 5. Customizable In-Ticket Control Buttons ---
+    // --- 4. Customizable In-Ticket Control Buttons ---
     if (interaction.isButton() && action === 'ctrl') {
       const [, , key, ticketId] = parts;
       const { ticket, config, category } = await resolveTicketContext(interaction, ticketId);
@@ -331,20 +320,8 @@ module.exports = async (interaction, client) => {
         });
       }
 
-      if (key === 'summary') {
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        const isStaff = manager.canManageTicket(interaction.member, ticket, config, category);
-        if (!isStaff && ticket.openerId !== interaction.user.id) {
-          return interaction.editReply({ content: '❌ You do not have permission to export this summary.' });
-        }
-        const attachment = createSummaryAttachment(ticket, {
-          guildName: interaction.guild.name,
-          guildIconUrl: interaction.guild.iconURL({ extension: 'png', size: 128 }),
-        });
-        return interaction.editReply({
-          content: `${EMOJIS.summary} Interactive HTML Summary for Ticket **#${String(ticket.number).padStart(4, '0')}**:`,
-          files: [attachment],
-        });
+      if (key === 'transcript') {
+        return await handleTranscriptExport(interaction, ticket, config, category);
       }
 
       if (key === 'close') {
@@ -369,7 +346,7 @@ module.exports = async (interaction, client) => {
       }
     }
 
-    // --- 6. In-Ticket Select Menu & Modal Submissions ---
+    // --- 5. In-Ticket Select Menu & Modal Submissions ---
     if (interaction.isUserSelectMenu() && (action === 'sel_adduser' || action === 'sel_addstaff')) {
       const [, , ticketId] = parts;
       const asStaff = action === 'sel_addstaff';

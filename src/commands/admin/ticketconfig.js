@@ -30,7 +30,7 @@ module.exports = {
               { name: 'Add User', value: 'addUser' },
               { name: 'Add Ad-Hoc Staff', value: 'addStaff' },
               { name: 'Remove User', value: 'removeUser' },
-              { name: 'HTML Summary', value: 'summary' },
+              { name: 'HTML Transcript', value: 'transcript' },
               { name: 'Close', value: 'close' }
             )
             .setRequired(true)
@@ -228,7 +228,7 @@ module.exports = {
               `> **Open Category:** ${c.defaultCategoryChannelId ? `<#${c.defaultCategoryChannelId}>` : 'Root'} • **Closed Category:** ${
                 c.closedCategoryChannelId ? `<#${c.closedCategoryChannelId}>` : 'None'
               }`,
-              `> **Summary Channel:** ${c.summaryChannelId ? `<#${c.summaryChannelId}>` : 'Not set'} • **Audit Log:** ${
+              `> **Transcript Channel:** ${c.transcriptChannelId ? `<#${c.transcriptChannelId}>` : 'Not set'} • **Audit Log:** ${
                 c.logChannelId ? `<#${c.logChannelId}>` : 'Not set'
               }`,
               `> **Limits:** Max Open \`${c.maxOpenPerUser || 'Unlimited'}\` • Auto-Close \`${
